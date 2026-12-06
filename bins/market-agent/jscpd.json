@@ -1,0 +1,13 @@
+{
+  "minTokens": 50,
+  "minLines": 4,
+  "threshold": 0,
+  "format": ["typescript"],
+  "ignore": [
+    "**/node_modules/**",
+    "**/.cache/**",
+    "**/coverage/**",
+    "**/report/**"
+  ],
+  "reporters": ["console"]
+}

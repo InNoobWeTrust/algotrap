@@ -1,25 +1,23 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help trigger-nightly-workflow duckdb-test \
-	ci-setup-qemu ci-setup-builder \
-	ci-verify-cryptobot ci-verify-telegrambot ci-verify-images
-
-## General commands
+.PHONY: help fmt lint test check ci-setup-qemu ci-setup-builder ci-verify-cryptobot ci-verify-market-agent ci-verify-images
 
 help: ## Display available commands.
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | \
 		awk 'BEGIN { FS = ":.*?## " } { printf "%-28s %s\n", $$1, $$2 }'
 
-trigger-nightly-workflow: ## Trigger the GitHub nightly workflow.
-	gh workflow run nightly.yml
+fmt: ## Check Rust formatting across workspace.
+	cargo fmt --all --check
 
-duckdb-test: ## Test the workspace with the configured DuckDB client.
-	cargo test --workspace --locked
+lint: ## Run Clippy across Rust workspace with warnings denied.
+	cargo clippy --workspace --all-targets --locked -- -D warnings
 
-## Local multi-platform container CI
+test: ## Run all Rust and market-agent tests and quality checks.
+	cargo test --workspace --all-targets --locked
+	cd bins/market-agent && bun run quality
 
-# All `ci-verify-*` targets build final Dockerfile stages without pushing images.
-# Each image is built for every configured platform in one Buildx invocation.
+check: fmt lint test ## Run all formatting, lint, and test gates.
+
 BUILDER ?= algotrap-ci
 PLATFORMS ?= linux/amd64,linux/arm64
 QEMU_IMAGE ?= tonistiigi/binfmt:latest
@@ -37,7 +35,7 @@ ci-setup-builder: ## Create and validate the containerized Buildx builder.
 		exit 2; \
 	fi
 
-ci-verify-cryptobot: ci-setup-qemu ci-setup-builder ## Verify cryptobot images for all platforms.
+ci-verify-cryptobot: ci-setup-qemu ci-setup-builder ## Verify cryptobot container build.
 	docker buildx build \
 		--builder "$(BUILDER)" \
 		--platform "$(PLATFORMS)" \
@@ -47,14 +45,14 @@ ci-verify-cryptobot: ci-setup-qemu ci-setup-builder ## Verify cryptobot images f
 		--output=type=cacheonly \
 		.
 
-ci-verify-telegrambot: ci-setup-qemu ci-setup-builder ## Verify telegrambot images for all platforms.
+ci-verify-market-agent: ci-setup-qemu ci-setup-builder ## Verify market-agent container build.
 	docker buildx build \
 		--builder "$(BUILDER)" \
 		--platform "$(PLATFORMS)" \
-		--file bins/telegrambot/deployment/Dockerfile \
+		--file bins/market-agent/deployment/Dockerfile \
 		--progress=plain \
 		--provenance=false \
 		--output=type=cacheonly \
 		.
 
-ci-verify-images: ci-verify-cryptobot ci-verify-telegrambot ## Verify all production container images.
+ci-verify-images: ci-verify-cryptobot ci-verify-market-agent ## Verify all production container images.

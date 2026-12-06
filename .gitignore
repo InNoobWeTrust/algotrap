@@ -5,12 +5,11 @@
 *.log
 **/output/
 .env
-k8s/**/secret.yaml
-bins/cryptobot/deployment/envs/*.env
-# Local config/cache
+**/.env
+!**/.env.example
 .wrangler/
-bins/telegrambot/cluster_memory/
-bins/telegrambot/memory/
 
-# Kilo agent-harness local artifacts
+# Local agent-harness artifacts
 .kilo/
+.opencode/
+.pi/

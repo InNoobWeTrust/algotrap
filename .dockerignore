@@ -1,11 +1,13 @@
 .git
 .github
-.agents
-.claude
 .DS_Store
-target
+**/target
+**/node_modules
+**/.pixi
 
-bins/telegrambot/memory
-bins/telegrambot/.env
-
-geckodriver.log
+**/.env
+**/.env.*
+!**/.env.example
+**/*.env
+**/.npmrc
+**/output/

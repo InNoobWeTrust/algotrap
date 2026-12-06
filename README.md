@@ -1,26 +1,24 @@
 # algotrap
 
-algotrap is a Rust workspace for market-analysis services and a shared analysis library. It contains reusable analysis foundations alongside application-specific integrations.
+Market-data analysis, interactive charting, and scheduled Telegram alerting workspace.
 
-## Applications
+## Workspace Layout
 
-- **[`cryptobot`](bins/cryptobot/README.md)**: Market-analysis service for cryptocurrency data.
-- **[`telegrambot`](bins/telegrambot/README.md)**: Market-analysis service with Telegram delivery.
-- **[`etf_dashboard`](bins/etf_dashboard/)**: Dashboard application for ETF analysis.
+| Package | Role | Guide |
+|---|---|---|
+| `crates/core` | Shared Rust models (`Kline`, `Timeframe`), BingX client, synchronous TA + I-Ching math, and selective indicator/gap-zone graph | [crates/core/README.md](crates/core/README.md) |
+| `crates/chartlib` | Typed chart document contract and Lightweight Charts 5 + Web Awesome 3 HTML renderer | [crates/chartlib/README.md](crates/chartlib/README.md) |
+| `bins/algotrap-mcp` | Stateless Rust stdio MCP server (4 grouped market tools) + `render-chart` HTML generator | [bins/algotrap-mcp/README.md](bins/algotrap-mcp/README.md) |
+| `bins/cryptobot` | One-shot Rust static chart-site producer (deployed via GitHub Actions to Cloudflare R2) | [bins/cryptobot/README.md](bins/cryptobot/README.md) |
+| `bins/market-agent` | Unified Bun/TS scheduler, Pi SDK analyst (`codemode` + persistent KB/history), Browserless chart capture, and `grammy` Telegram publisher | [bins/market-agent/README.md](bins/market-agent/README.md) |
 
-## Architecture
-
-The shared library owns domain analysis and contracts; applications own orchestration, presentation, and integrations. SQL projection is optional and remains in-process. See [`docs/architecture.md`](docs/architecture.md) and [`src/README.md`](src/README.md) for durable workspace and library guidance.
-
-## Documentation
-
-- [`docs/README.md`](docs/README.md): documentation navigation.
-- [`docs/architecture.md`](docs/architecture.md): workspace architecture.
-- [`docs/engineering/quality-gates.md`](docs/engineering/quality-gates.md): verification gates and prerequisites.
-- [`bins/cryptobot/README.md`](bins/cryptobot/README.md): cryptobot application guide.
-- [`bins/telegrambot/README.md`](bins/telegrambot/README.md): telegrambot application guide.
-- [`bins/etf_dashboard/`](bins/etf_dashboard/): ETF dashboard application.
+See [docs/architecture.md](docs/architecture.md) for C4 system, container, and component diagrams.
 
 ## Verification
 
-Canonical verification commands and environment prerequisites live in [`docs/engineering/quality-gates.md`](docs/engineering/quality-gates.md).
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --all-targets
+cd bins/market-agent && bun install --frozen-lockfile && bun run quality
+```
