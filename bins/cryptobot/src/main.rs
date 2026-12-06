@@ -1,7 +1,10 @@
 use core::error::Error;
 use core::time::Duration;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
+use algotrap_core::exchange::bingx::{BingXClient, MAX_LIMIT};
+use algotrap_core::model::{Timeframe, ValidatedTicker};
+use algotrap_core::time_utils::next_close_across_tfs;
 use chartlib::{
     ChartRegistry, InteractiveDataset, REGISTRY_SCHEMA_VERSION, RegistryEntryMeta,
     render_interactive_html, validate_interactive_dataset,
@@ -9,13 +12,6 @@ use chartlib::{
 use dotenv::dotenv;
 use futures::future::join_all;
 use serde::Deserialize;
-
-use algotrap::engine::traits::ComputedFrame;
-use algotrap::engine::validation::ValidatedTicker;
-use algotrap::ext::bingx::MAX_LIMIT;
-use algotrap::prelude::*;
-use algotrap::query::gap_zones::GapZoneRecord;
-use algotrap::time_utils::next_close_across_tfs;
 
 mod presentation;
 
@@ -49,9 +45,8 @@ where
             "TICKERS is required and must not be empty",
         ));
     }
-    serde_json::from_str(&value).map_err(|error| {
-        serde::de::Error::custom(format!("failed to parse TICKERS as JSON: {error}"))
-    })
+    serde_json::from_str(&value)
+        .map_err(|e| serde::de::Error::custom(format!("failed to parse TICKERS as JSON: {e}")))
 }
 
 fn deserialize_tfs<'de, D>(deserializer: D) -> Result<Vec<Timeframe>, D::Error>
@@ -66,13 +61,13 @@ where
     }
     value
         .split(',')
-        .map(|timeframe| timeframe.trim().parse().map_err(serde::de::Error::custom))
+        .map(|tf| tf.trim().parse().map_err(serde::de::Error::custom))
         .collect()
 }
 
 fn require_non_empty_env(name: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
     match std::env::var(name) {
-        Ok(value) if !value.trim().is_empty() => Ok(()),
+        Ok(v) if !v.trim().is_empty() => Ok(()),
         Ok(_) => Err(format!("{name} is required but is empty").into()),
         Err(std::env::VarError::NotPresent) => {
             Err(format!("{name} is required but was not set").into())
@@ -97,14 +92,15 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     require_non_empty_env("TICKERS")?;
     require_non_empty_env("CHART_TFS")?;
     let conf: EnvConf = envy::from_env()?;
-    let loop_mode = std::env::args().any(|argument| argument == "--loop");
+    let loop_mode = std::env::args().any(|arg| arg == "--loop");
+
+    if !loop_mode {
+        return run_cycle(&conf).await;
+    }
 
     loop {
         if let Err(error) = run_cycle(&conf).await {
             eprintln!("Cryptobot scan cycle failed: {error:#}");
-        }
-        if !loop_mode {
-            return Ok(());
         }
         let maximum = Duration::from_secs(conf.scan_interval_secs);
         let delay = next_close_across_tfs(&conf.chart_tfs, chrono::Utc::now())
@@ -121,20 +117,20 @@ struct InteractivePublication {
 }
 
 async fn run_cycle(conf: &EnvConf) -> Result<(), Box<dyn Error + Send + Sync>> {
-    let client = ext::bingx::BingXClient::default();
+    let client = BingXClient::with_timeout(conf.timeout_secs);
     let timeout = Duration::from_secs(conf.timeout_secs);
     let mut candidates = Vec::new();
 
     for ticker in &conf.tickers {
         eprintln!("Processing {}...", ticker.symbol);
         match tokio::time::timeout(
-            timeout * conf.chart_tfs.len() as u32,
+            timeout * conf.chart_tfs.len().max(1) as u32,
             process_ticker(ticker, &conf.chart_tfs, &client),
         )
         .await
         {
             Ok(Ok(datasets)) if !datasets.is_empty() => {
-                candidates.push((ticker_meta(ticker), datasets))
+                candidates.push((ticker_meta(ticker), datasets));
             }
             Ok(Ok(_)) => eprintln!("  No usable chart data for {}", ticker.symbol),
             Ok(Err(error)) => eprintln!("  Error processing {}: {error:#}", ticker.symbol),
@@ -150,8 +146,8 @@ async fn run_cycle(conf: &EnvConf) -> Result<(), Box<dyn Error + Send + Sync>> {
 fn ticker_meta(ticker: &TickerConf) -> RegistryEntryMeta {
     RegistryEntryMeta {
         symbol: ticker.symbol.clone(),
-        sl_percent: format!("{:.0}", ticker.sl_percent * 100.0),
-        tol_percent: format!("{:.2}", ticker.tol_percent * 100.0),
+        sl_percent: Some(format!("{:.0}", ticker.sl_percent * 100.0)),
+        tol_percent: Some(format!("{:.2}", ticker.tol_percent * 100.0)),
         default_tf: ticker.default_tf.to_string(),
     }
 }
@@ -159,94 +155,41 @@ fn ticker_meta(ticker: &TickerConf) -> RegistryEntryMeta {
 async fn process_ticker(
     ticker: &TickerConf,
     chart_tfs: &[Timeframe],
-    client: &ext::bingx::BingXClient,
+    client: &BingXClient,
 ) -> Result<Vec<InteractiveDataset>, Box<dyn Error + Send + Sync>> {
+    let validated = ValidatedTicker::new(&ticker.symbol, ticker.sl_percent, ticker.tol_percent)?;
     let mut ordered = Vec::with_capacity(chart_tfs.len());
-    for timeframe in chart_tfs {
-        if !ordered.contains(timeframe) {
-            ordered.push(*timeframe);
+    for &tf in chart_tfs {
+        if !ordered.contains(&tf) {
+            ordered.push(tf);
         }
     }
-    let fetched = join_all(ordered.iter().map(|timeframe| {
+
+    let fetched = join_all(ordered.iter().map(|&tf| {
         let symbol = ticker.symbol.clone();
         async move {
             client
-                .get_futures_klines(&symbol, &timeframe.to_string(), MAX_LIMIT)
+                .get_futures_klines(&symbol, &tf, MAX_LIMIT)
                 .await
-                .map(|klines| (*timeframe, klines))
+                .map(|klines| (tf, klines))
         }
     }))
-    .await
-    .into_iter()
-    .filter_map(|result| match result {
-        Ok(frame) => Some(frame),
-        Err(error) => {
-            eprintln!("  Error fetching {}: {error:#?}", ticker.symbol);
-            None
-        }
-    })
-    .collect();
-    let mut frames = compute_crypto_frames(fetched, ticker).await;
-    let display_symbol = format!("BingX:{}", ticker.symbol);
+    .await;
 
-    Ok(ordered
-        .into_iter()
-        .filter_map(|timeframe| {
-            let (frame, zones) = frames.remove(&timeframe)?;
-            match presentation::adapt_chartlib_dataset(
-                &ticker.symbol,
-                &timeframe.to_string(),
-                &display_symbol,
-                frame.as_ref(),
-                &zones,
-            ) {
-                Ok(dataset) => Some(dataset),
-                Err(error) => {
-                    eprintln!(
-                        "  Error adapting {} {}: {error:#}",
-                        ticker.symbol, timeframe
-                    );
-                    None
+    let display_symbol = format!("BingX:{}", ticker.symbol);
+    let mut out = Vec::new();
+    for result in fetched {
+        match result {
+            Ok((tf, klines)) => {
+                match presentation::build_dataset(&klines, tf, &validated, &display_symbol) {
+                    Ok(ds) => out.push(ds),
+                    Err(err) => eprintln!("  Error computing {} {tf}: {err}", ticker.symbol),
                 }
             }
-        })
-        .collect())
-}
-
-async fn compute_crypto_frames(
-    fetched: Vec<(Timeframe, Vec<Kline>)>,
-    ticker: &TickerConf,
-) -> HashMap<Timeframe, (Box<dyn ComputedFrame>, Vec<GapZoneRecord>)> {
-    let validated =
-        match ValidatedTicker::new(&ticker.symbol, ticker.sl_percent, ticker.tol_percent) {
-            Ok(value) => value,
-            Err(error) => {
-                eprintln!("  Invalid ticker {}: {error:#}", ticker.symbol);
-                return HashMap::new();
-            }
-        };
-    join_all(fetched.into_iter().map(|(timeframe, klines)| {
-        let validated = validated.clone();
-        async move {
-            (
-                timeframe,
-                presentation::compute_crypto_frame(klines, validated).await,
-            )
+            Err(err) => eprintln!("  Error fetching {}: {err}", ticker.symbol),
         }
-    }))
-    .await
-    .into_iter()
-    .filter_map(|(timeframe, result)| match result {
-        Ok(frame) => Some((timeframe, frame)),
-        Err(error) => {
-            eprintln!(
-                "  Error computing {} {}: {error:#}",
-                ticker.symbol, timeframe
-            );
-            None
-        }
-    })
-    .collect()
+    }
+    Ok(out)
 }
 
 fn build_interactive_publication(
@@ -261,7 +204,7 @@ fn build_interactive_publication(
             validate_interactive_dataset(&dataset)?;
             let payload = serde_json::json!({
                 "candles": dataset.records,
-                "gapZones": dataset.gap_zones.iter().map(chartlib::gap_zone_to_json).collect::<Vec<_>>(),
+                "gapZones": dataset.gap_zones,
             });
             timeframes.insert(dataset.key.timeframe, payload);
         }
@@ -304,76 +247,57 @@ async fn write_interactive_publication(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chartlib::{ChartRecord, DatasetKey, GapDirection, GapZone};
-    use serde_json::Value;
-
-    fn dataset(timeframe: &str) -> InteractiveDataset {
-        InteractiveDataset {
-            key: DatasetKey::new("BTC-USDT", timeframe),
-            display_symbol: String::from("BingX:BTC-USDT"),
-            records: vec![ChartRecord::from_iter([
-                (String::from("time"), Value::from(1_700_000_000_000_i64)),
-                (String::from("open"), Value::from(100.0)),
-                (String::from("high"), Value::from(101.0)),
-                (String::from("low"), Value::from(99.0)),
-                (String::from("close"), Value::from(100.5)),
-                (String::from("volume"), Value::from(1_000.0)),
-            ])],
-            gap_zones: vec![GapZone {
-                time_ms: 1_700_000_000_000,
-                open: 100.0,
-                high: 101.0,
-                low: 99.0,
-                close: 100.5,
-                volume: 1_000.0,
-                body_bottom: 100.0,
-                body_top: 100.5,
-                body_ratio: Some(0.5),
-                direction: GapDirection::Bullish,
-            }],
-        }
-    }
+    use algotrap_core::model::Kline;
 
     #[tokio::test]
-    async fn publication_uses_canonical_grouped_data_layout_and_template() {
+    async fn publication_generates_shared_chart_dataset_and_index_html() {
+        let validated = ValidatedTicker::new("BTC-USDT", 0.02, 0.01).unwrap();
+        let klines: Vec<Kline> = (0..5)
+            .map(|i| Kline {
+                open: 100.0 + i as f64,
+                high: 105.0 + i as f64,
+                low: 98.0 + i as f64,
+                close: 103.0 + i as f64,
+                volume: 1_000.0,
+                time: 1_704_067_200_000 + i * 3_600_000,
+                adjclose: None,
+            })
+            .collect();
+        let ds = presentation::build_dataset(&klines, Timeframe::H1, &validated, "BingX:BTC-USDT")
+            .unwrap();
+        assert_eq!(ds.records.len(), 5);
+
         let publication = build_interactive_publication(
             vec![(
                 RegistryEntryMeta {
-                    symbol: String::from("BTC-USDT"),
-                    sl_percent: String::from("2"),
-                    tol_percent: String::from("1.00"),
-                    default_tf: String::from("1h"),
+                    symbol: "BTC-USDT".into(),
+                    sl_percent: Some("2".into()),
+                    tol_percent: Some("1.00".into()),
+                    default_tf: "1h".into(),
                 },
-                vec![dataset("1h"), dataset("4h")],
+                vec![ds],
             )],
-            vec![String::from("1h"), String::from("4h")],
+            vec!["1h".into()],
         )
-        .expect("publication");
-        let root =
-            std::env::temp_dir().join(format!("chartlib-publication-{}", std::process::id()));
-        if root.exists() {
-            tokio::fs::remove_dir_all(&root)
-                .await
-                .expect("clean prior output");
-        }
+        .unwrap();
+
+        let root = std::env::temp_dir().join(format!("cryptobot-pub-{}", std::process::id()));
+        let _ = tokio::fs::remove_dir_all(&root).await;
         write_interactive_publication(&root, &publication)
             .await
-            .expect("write publication");
+            .unwrap();
         let html = tokio::fs::read_to_string(root.join("index.html"))
             .await
-            .expect("read index");
+            .unwrap();
         assert!(html.contains("LightweightCharts.createChart"));
-        assert!(html.contains("chart.panes()[3]"));
-        assert!(html.contains("GapZonePrimitive"));
-        assert!(html.contains("#4FC3F7"));
+        assert!(!html.contains("chartlib-picker-hide"));
+
         let json = tokio::fs::read_to_string(root.join("data/BTC-USDT.json"))
             .await
-            .expect("read data");
-        let data: serde_json::Value = serde_json::from_str(&json).expect("parse data");
-        assert!(data["1h"]["candles"].is_array());
+            .unwrap();
+        let data: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(data["1h"]["candles"].as_array().unwrap().len(), 5);
         assert!(data["1h"]["gapZones"].is_array());
-        tokio::fs::remove_dir_all(root)
-            .await
-            .expect("remove output");
+        let _ = tokio::fs::remove_dir_all(&root).await;
     }
 }

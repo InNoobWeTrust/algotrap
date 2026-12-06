@@ -1,0 +1,34 @@
+{
+  "$schema": "https://dependency-cruiser.js.org/schema.json",
+  "forbidden": [
+    {
+      "name": "no-circular-dependencies",
+      "comment": "Keep every production and test source graph acyclic.",
+      "severity": "error",
+      "from": {},
+      "to": { "circular": true }
+    },
+    {
+      "name": "production-must-not-import-tests",
+      "comment": "Tests are consumers, never production dependencies.",
+      "severity": "error",
+      "from": { "pathNot": "\\.test\\.ts$" },
+      "to": { "path": "\\.test\\.ts$" }
+    },
+    {
+      "name": "capabilities-do-not-import-entry",
+      "comment": "Keep dependency direction clean from main -> agent/charts/telegram -> storage/decisions/tools -> config.",
+      "severity": "error",
+      "from": {
+        "path": "^src/(config|decisions|storage|tools|charts|telegram|agent)/"
+      },
+      "to": { "path": "^src/main\\.ts$" }
+    }
+  ],
+  "options": {
+    "tsConfig": { "fileName": "tsconfig.json" },
+    "tsPreCompilationDeps": true,
+    "doNotFollow": { "path": "node_modules" },
+    "exclude": { "path": "(^|/)node_modules/" }
+  }
+}

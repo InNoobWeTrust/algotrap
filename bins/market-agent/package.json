@@ -1,0 +1,36 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun run src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check src",
+    "format": "biome format --write src package.json tsconfig.json biome.jsonc .dependency-cruiser.json jscpd.json knip.json",
+    "format:check": "biome format src package.json tsconfig.json biome.jsonc .dependency-cruiser.json jscpd.json knip.json",
+    "boundaries": "depcruise --config .dependency-cruiser.json src",
+    "duplicates": "jscpd --config jscpd.json src",
+    "deadcode": "knip --config knip.json",
+    "structure": "bun --no-env-file run boundaries && bun --no-env-file run duplicates && bun --no-env-file run deadcode",
+    "test": "bun --no-env-file test ./src",
+    "quality": "bun --no-env-file run typecheck && bun --no-env-file run lint && bun --no-env-file run format:check && bun --no-env-file run structure && bun --no-env-file run test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.8",
+    "@types/node": "24.19.2",
+    "bun-types": "1.4.2",
+    "dependency-cruiser": "18.7.2",
+    "jscpd": "5.4.3",
+    "knip": "6.45.1",
+    "typescript": "6.0.3"
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.5.2",
+    "@earendil-works/pi-coding-agent": "1.5.2",
+    "@earendil-works/pi-mcp": "1.5.2",
+    "grammy": "^1.48.0",
+    "typebox": "1.3.27"
+  },
+  "peerDependencies": {
+    "@modelcontextprotocol/sdk": "1.25.2"
+  }
+}

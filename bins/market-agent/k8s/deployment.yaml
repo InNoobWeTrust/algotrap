@@ -1,0 +1,71 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: market-agent-state
+  labels:
+    app: market-agent
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 100Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: market-agent
+  labels:
+    app: market-agent
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: market-agent
+  template:
+    metadata:
+      labels:
+        app: market-agent
+    spec:
+      containers:
+        - name: market-agent
+          image: localhost/market-agent:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - secretRef:
+                name: telegrambot-env
+          env:
+            - name: LLM_API_BASE
+              value: "https://openrouter.ai/api/v1"
+            - name: LLM_MODEL
+              value: "~openai/gpt-luna-latest"
+            - name: LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: market-agent-llm
+                  key: LLM_API_KEY
+            - name: CHART_TFS
+              value: "4h,1d"
+            - name: BROWSERLESS_URL
+              value: "http://browserless:3000"
+            - name: STATE_DIR
+              value: "/data/market-agent"
+            - name: NOTIFY_WAIT
+              value: "false"
+          volumeMounts:
+            - name: state-data
+              mountPath: /data/market-agent
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1"
+              memory: "2Gi"
+      volumes:
+        - name: state-data
+          persistentVolumeClaim:
+            claimName: market-agent-state
+      restartPolicy: Always
