@@ -4,7 +4,9 @@ import { screenshotHtmlViaBrowserless } from "../charts/capture.ts";
 import type { RecordedDecision } from "../decisions/contracts.ts";
 import {
   formatDecisionMessage,
-  formatSnapshotTable,
+  formatIchingSummaryBlock,
+  formatParagraphsHtml,
+  formatSnapshotSection,
   splitTelegramText,
   visibleHtmlLength,
 } from "./format.ts";
@@ -22,7 +24,14 @@ function makeDecision(
       market_type: "futures",
       action,
       confidence: action === "LONG" ? 80 : 40,
-      summary: `${symbol} ${action} evidence summary.`,
+      summary: `${symbol} ${action} primary thesis.\n\nSecond paragraph on invalidation.`,
+      iching_reasoning:
+        action === "LONG"
+          ? "Original Fu with Ti/Yong support favors nascent upside expansion."
+          : "Original Jian warns of obstruction; patience preserves capital.",
+      should_notify: action === "LONG",
+      notify_reason:
+        action === "LONG" ? "New breakout." : "No directional setup.",
       trade_plans: [
         action === "LONG"
           ? {
@@ -84,10 +93,12 @@ test("sends Browserless screenshot payload with readiness check", async () => {
   );
 });
 
-test("formats Telegram HTML safely with Market Snapshot table and escaped entities", () => {
+test("formats Telegram HTML safely with multi-paragraph quotes, rich Snapshot cards, and I-Ching reasoning", () => {
   const decision = makeDecision("BTC-USDT", "LONG");
   decision.arguments.current_price = 92_000;
-  decision.arguments.summary = "RSSI 49.4 > MA 44.0 & close < EMA200.";
+  decision.arguments.summary =
+    "RSSI 49.4 > MA 44.0 & close < EMA200.\n\nSecond paragraph waits for clean acceptance.";
+  decision.arguments.iching_reasoning = undefined;
   decision.arguments.trade_plans[0].rationale = "Wait for a & b > c breakout";
   const snapshots = [
     {
@@ -111,20 +122,53 @@ test("formats Telegram HTML safely with Market Snapshot table and escaped entiti
       structure_power: -4257.3,
     },
   ];
-  const table = formatSnapshotTable(snapshots);
-  expect(table).toContain("TF");
-  expect(table).toContain("4h");
-  expect(table).toContain("1d");
-  expect(table).toContain("49.4");
+  const section = formatSnapshotSection(snapshots);
+  expect(section).toContain("<b>📊 Market Snapshot</b>");
+  expect(section).toContain("• <b>4h</b> — Close <code>46,394</code>");
+  expect(section).toContain("<i>(-26.0%)</i>");
+  expect(section).toContain("• <b>1d</b> — Close <code>43,061</code>");
+  expect(section).not.toContain("<pre>");
+  expect(section).not.toContain("<table>");
 
   const html = formatDecisionMessage(decision, snapshots);
   expect(html).toContain("🟢 <b>BTC-USDT — LONG</b>");
   expect(html).toContain(
-    "<blockquote>RSSI 49.4 &gt; MA 44.0 &amp; close &lt; EMA200.</blockquote>",
+    "<blockquote>RSSI 49.4 &gt; MA 44.0 &amp; close &lt; EMA200.\n\nSecond paragraph waits for clean acceptance.</blockquote>",
   );
-  expect(html).toContain("<b>📊 Market Snapshot</b>\n<pre>");
+  expect(html).toContain("<b>📊 Market Snapshot</b>\n• <b>4h</b>");
+  expect(html).not.toContain("Macro Cycle (I-Ching)");
   expect(html).toContain("<i>Wait for a &amp; b &gt; c breakout</i>");
   expect(visibleHtmlLength("<b>hi &amp; bye</b>")).toBe(8);
+  expect(formatParagraphsHtml("First line.\n\n\nSecond <line> & more.")).toBe(
+    "First line.\n\nSecond &lt;line&gt; &amp; more.",
+  );
+});
+
+test("includes escaped I-Ching macro-cycle readings and model reasoning blockquote", () => {
+  const decision = makeDecision("BTC-USDT", "LONG");
+  decision.arguments.iching_reasoning =
+    "Cycle shifts from Waiting to The Well (<inflection>).\n\nConfidence remains measured until supply breaks.";
+  const snapshots = [
+    {
+      timeframe: "4h",
+      open_utc: "2026-12-06T12:00:00Z",
+      bars: 999,
+      close: 92_000,
+      iching_summary: "䷗ 復 Fu (+0.5) → ䷁ 坤 Kun · L1 用生體 & <next>",
+    },
+  ];
+  const block = formatIchingSummaryBlock(
+    snapshots,
+    decision.arguments.iching_reasoning,
+  );
+  expect(block).toContain("<b>☯️ Macro Cycle (I-Ching)</b>");
+  expect(block).toContain("• <b>4h:</b>");
+  expect(block).toContain("&amp; &lt;next&gt;");
+  expect(block).toContain(
+    "<blockquote>Cycle shifts from Waiting to The Well (&lt;inflection&gt;).\n\nConfidence remains measured until supply breaks.</blockquote>",
+  );
+  const msg = formatDecisionMessage(decision, snapshots);
+  expect(msg).toContain("<b>☯️ Macro Cycle (I-Ching)</b>");
 });
 
 function makeCapturingApi(failPhoto = false) {
@@ -162,23 +206,35 @@ test("sends LONG chart via grammy with HTML parse_mode and skips WAIT when notif
     "1",
     false,
     [longItem, waitItem],
-    api,
+    { api },
   );
-  expect(suppressed).toEqual({ sent: 1, skippedWait: 1 });
+  expect(suppressed).toEqual({ sent: 1, skippedWait: 1, skippedDuplicate: 0 });
   expect(calls.map((c) => c.method)).toEqual(["sendPhoto"]);
   expect(calls[0]?.payload.parse_mode).toBe("HTML");
   expect(String(calls[0]?.payload.caption)).toContain(
     "🟢 <b>BTC-USDT — LONG</b>",
   );
 
-  const withWait = await publishDecisions(
+  const dupItem = {
+    decision: makeDecision("BTC-USDT", "LONG"),
+    charts: [],
+    suppressedReason: "same_candle_duplicate" as const,
+  };
+  const dupReport = await publishDecisions(
     "test-token",
     "1",
-    true,
-    [waitItem],
-    api,
+    false,
+    [dupItem],
+    {
+      api,
+    },
   );
-  expect(withWait).toEqual({ sent: 1, skippedWait: 0 });
+  expect(dupReport).toEqual({ sent: 0, skippedWait: 0, skippedDuplicate: 1 });
+
+  const withWait = await publishDecisions("test-token", "1", true, [waitItem], {
+    api,
+  });
+  expect(withWait).toEqual({ sent: 1, skippedWait: 0, skippedDuplicate: 0 });
   expect(calls.map((c) => c.method)).toEqual(["sendPhoto", "sendMessage"]);
   expect(calls[1]?.payload.parse_mode).toBe("HTML");
 });
@@ -202,7 +258,7 @@ test("sends media group for multi-chart alerts and splits captions over 1024 cha
         ],
       },
     ],
-    api,
+    { api },
   );
   expect(calls[0]?.method).toBe("sendMediaGroup");
   const media = calls[0]?.payload.media as Array<{
@@ -236,9 +292,9 @@ test("falls back to HTML text message when sendPhoto fails", async () => {
           charts: [{ timeframe: "4h", png: new Uint8Array([1]) }],
         },
       ],
-      api,
+      { api },
     );
-    expect(report).toEqual({ sent: 1, skippedWait: 0 });
+    expect(report).toEqual({ sent: 1, skippedWait: 0, skippedDuplicate: 0 });
     expect(calls.map((c) => c.method)).toEqual(["sendPhoto", "sendMessage"]);
     expect(calls[1]?.payload.parse_mode).toBe("HTML");
   } finally {

@@ -2,7 +2,10 @@
 
 use crate::CoreResult;
 use crate::model::{Kline, Timeframe};
-use crate::ta::iching::{IchingSignal, iching_bar_trajectory};
+use crate::ta::iching::{
+    IchingForecastBar, IchingSignal, iching_bar_trajectory, materialize_iching_forecast,
+};
+use crate::time_utils::{default_iching_horizon_bars, iching_forecast_horizon};
 
 /// One bar's Plum Blossom trajectory values.
 #[derive(Debug, Clone, PartialEq)]
@@ -59,6 +62,17 @@ pub fn compute_iching_trajectory(
             })
         })
         .collect()
+}
+
+/// Computes forward calendar I-Ching horizon bars strictly after `last_open_ms`.
+pub fn compute_iching_forecast(
+    last_open_ms: i64,
+    timeframe: Timeframe,
+    bars: Option<usize>,
+) -> CoreResult<Vec<IchingForecastBar>> {
+    let count = bars.unwrap_or_else(|| default_iching_horizon_bars(timeframe));
+    let intervals = iching_forecast_horizon(last_open_ms, timeframe, count);
+    materialize_iching_forecast(&intervals)
 }
 
 #[cfg(test)]

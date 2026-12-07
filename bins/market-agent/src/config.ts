@@ -31,6 +31,10 @@ export interface AppConfig {
 
 export type EnvSource = Readonly<Record<string, string | undefined>>;
 
+export interface LoadConfigOptions {
+  dryRun?: boolean;
+}
+
 const SECRET_QUERY_KEY = /^(token|api[_-]?key|key|secret)$/i;
 
 export function extractUrlSecrets(rawUrl?: string): string[] {
@@ -80,34 +84,32 @@ export function tickerProfilesJson(
 export function loadConfig(
   env: EnvSource = process.env,
   execPath: string = process.execPath,
+  options: LoadConfigOptions = {},
 ): AppConfig {
-  const tickers = parseTickers(requireNonBlank(env, "TICKERS"));
-  const chartTfs = parseCsv(env.CHART_TFS, ["4h"]);
-  const llmApiBase = parseApiBase(requireNonBlank(env, "LLM_API_BASE"));
-  const llmApiKey = requireNonBlank(env, "LLM_API_KEY");
-  const llmModel = requireNonBlank(env, "LLM_MODEL");
-  const telegramBotToken = requireNonBlank(env, "TELEGRAM_BOT_TOKEN");
-  const telegramChatId = requireNonBlank(env, "TELEGRAM_CHAT_ID");
-  const browserlessUrl = env.BROWSERLESS_URL?.trim() || undefined;
-  const stateDir = resolveStateDir(env);
-  const mcpBin = resolveMcpBin(env, execPath);
-
   return {
-    tickers,
-    chartTfs,
-    llmApiBase,
-    llmApiKey,
-    llmModel,
+    tickers: parseTickers(requireNonBlank(env, "TICKERS")),
+    chartTfs: parseCsv(env.CHART_TFS, ["4h"]),
+    llmApiBase: parseApiBase(requireNonBlank(env, "LLM_API_BASE")),
+    llmApiKey: requireNonBlank(env, "LLM_API_KEY"),
+    llmModel: requireNonBlank(env, "LLM_MODEL"),
     llmContextWindow: parsePosInt(
       env.LLM_CONTEXT_WINDOW,
       128_000,
       "LLM_CONTEXT_WINDOW",
     ),
-    telegramBotToken,
-    telegramChatId,
-    browserlessUrl,
-    stateDir,
-    mcpBin,
+    telegramBotToken: resolveTelegramSetting(
+      env,
+      "TELEGRAM_BOT_TOKEN",
+      options.dryRun,
+    ),
+    telegramChatId: resolveTelegramSetting(
+      env,
+      "TELEGRAM_CHAT_ID",
+      options.dryRun,
+    ),
+    browserlessUrl: env.BROWSERLESS_URL?.trim() || undefined,
+    stateDir: resolveStateDir(env),
+    mcpBin: resolveMcpBin(env, execPath),
     scanIntervalSecs: parsePosInt(
       env.SCAN_INTERVAL_SECS,
       900,
@@ -130,6 +132,14 @@ export function loadConfig(
       "MARKET_AGENT_TIMEOUT_MS",
     ),
   };
+}
+
+function resolveTelegramSetting(
+  env: EnvSource,
+  key: string,
+  dryRun?: boolean,
+): string {
+  return dryRun ? (env[key]?.trim() ?? "") : requireNonBlank(env, key);
 }
 
 function requireNonBlank(env: EnvSource, key: string): string {

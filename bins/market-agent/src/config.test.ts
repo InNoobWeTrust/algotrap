@@ -42,4 +42,25 @@ describe("loadConfig", () => {
       ]),
     ).toBe("Error calling [REDACTED] and [REDACTED]");
   });
+
+  test("allows missing Telegram credentials in dryRun mode while still requiring LLM and TICKERS", () => {
+    const cfg = loadConfig(
+      baseEnv({ TELEGRAM_BOT_TOKEN: undefined, TELEGRAM_CHAT_ID: undefined }),
+      "/app/market-agent",
+      { dryRun: true },
+    );
+    expect(cfg.telegramBotToken).toBe("");
+    expect(cfg.telegramChatId).toBe("");
+    expect(() =>
+      loadConfig(
+        baseEnv({
+          TELEGRAM_BOT_TOKEN: undefined,
+          TELEGRAM_CHAT_ID: undefined,
+          LLM_API_KEY: undefined,
+        }),
+        "/app/market-agent",
+        { dryRun: true },
+      ),
+    ).toThrow("LLM_API_KEY");
+  });
 });

@@ -46,10 +46,7 @@ pub fn render_fixed_html(document: &FixedChartDocument) -> Result<String, ChartC
     let mut timeframes = Map::new();
     timeframes.insert(
         dataset.key.timeframe.clone(),
-        serde_json::json!({
-            "candles": dataset.records,
-            "gapZones": dataset.gap_zones,
-        }),
+        dataset.to_timeframe_payload()?,
     );
     let payload = escape_script_json(
         serde_json::to_string(&Value::Object(timeframes)).map_err(ChartContractError::json)?,
@@ -116,6 +113,7 @@ mod tests {
                     ("volume".into(), Value::from(1_000.0)),
                 ])],
                 gap_zones: vec![],
+                forecast: None,
             },
         }
     }

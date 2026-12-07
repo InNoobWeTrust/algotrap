@@ -24,6 +24,9 @@ function makeDecision(
       action: "LONG",
       confidence: 80,
       summary: "4h breakout summary",
+      iching_reasoning: "Supportive macro cycle inflection.",
+      should_notify: true,
+      notify_reason: "Fresh 4h breakout.",
       ...(displayTimeframes
         ? {
             display_timeframes:

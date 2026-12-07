@@ -5,13 +5,15 @@ use std::io::Read;
 
 use algotrap_core::exchange::bingx::{BingXClient, MAX_LIMIT};
 use algotrap_core::indicators::{
-    GapZoneConfig, IndicatorPeriods, IndicatorRow, RiskProfile, build_chart_rows,
-    compute_iching_trajectory, compute_indicators, extract_recent_gap_zones,
+    GapZoneConfig, IchingBarRow, IndicatorPeriods, IndicatorRow, RiskProfile, build_chart_rows,
+    compute_iching_forecast, compute_iching_trajectory, compute_indicators,
+    extract_recent_gap_zones,
 };
 use algotrap_core::model::{Kline, Timeframe};
+use algotrap_core::ta::iching::{IchingForecastBar, find_next_cycle_shift, format_cycle_summary};
 use chartlib::{
     DatasetKey, DocumentKind, FIXED_DOCUMENT_SCHEMA_VERSION, FixedChartDocument,
-    InteractiveDataset, render_fixed_html,
+    InteractiveDataset, forecast_records_from_bars, render_fixed_html,
 };
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -40,6 +42,8 @@ struct TimeframeSnapshot {
     atr_percent: Option<f64>,
     rssi: Option<f64>,
     structure_power: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    iching_summary: Option<String>,
 }
 
 fn default_timeframes() -> Vec<Timeframe> {
@@ -92,7 +96,19 @@ pub async fn run(raw_args: &[String]) -> Result<(), String> {
             })?;
         let iching = compute_iching_trajectory(&klines, tf)
             .map_err(|e| format!("iching calculation failed for {} {}: {e}", req.symbol, tf))?;
-        let decision_time_ms = klines.last().map_or(i64::MAX, |k| k.time);
+        let last_open_ms = klines
+            .last()
+            .ok_or_else(|| format!("BingX returned zero bars for {} {}", req.symbol, tf))?
+            .time;
+        let forecast_bars = compute_iching_forecast(last_open_ms, tf, None)
+            .map_err(|e| format!("iching forecast failed for {} {}: {e}", req.symbol, tf))?;
+        let forecast = forecast_records_from_bars(&forecast_bars).map_err(|e| {
+            format!(
+                "iching forecast serialization failed for {} {}: {e}",
+                req.symbol, tf
+            )
+        })?;
+        let decision_time_ms = last_open_ms;
         let gap_zones =
             extract_recent_gap_zones(&klines, &indicators, decision_time_ms, gaps.max_zones);
         let records = build_chart_rows(&klines, &indicators, &iching);
@@ -109,11 +125,14 @@ pub async fn run(raw_args: &[String]) -> Result<(), String> {
                 display_symbol: format!("BingX:{}", req.symbol),
                 records,
                 gap_zones,
+                forecast: Some(forecast),
             },
         };
         let html = render_fixed_html(&document).map_err(|e| e.to_string())?;
         let tf_label = tf.as_str().to_owned();
-        if let Some(snap) = build_snapshot(tf, &klines, &indicators, now_ms) {
+        if let Some(snap) =
+            build_snapshot(tf, &klines, &indicators, &iching, &forecast_bars, now_ms)
+        {
             snapshots.insert(tf_label.clone(), snap);
         }
         charts.insert(tf_label, html);
@@ -132,9 +151,11 @@ fn build_snapshot(
     tf: Timeframe,
     klines: &[Kline],
     indicators: &[IndicatorRow],
+    iching: &[IchingBarRow],
+    forecast: &[IchingForecastBar],
     now_ms: i64,
 ) -> Option<TimeframeSnapshot> {
-    if klines.is_empty() || indicators.len() != klines.len() {
+    if klines.is_empty() || indicators.len() != klines.len() || iching.len() != klines.len() {
         return None;
     }
     let duration_ms = tf.duration_ms();
@@ -144,8 +165,13 @@ fn build_snapshot(
         .unwrap_or(klines.len() - 1);
     let bar = &klines[idx];
     let row = &indicators[idx];
+    let ich_row = &iching[idx];
     let open_utc = DateTime::<Utc>::from_timestamp_millis(bar.time)
         .map(|dt| dt.to_rfc3339_opts(SecondsFormat::Secs, true))?;
+    let next_shift = find_next_cycle_shift(ich_row.terminal_cast.original.hexagram(), forecast)
+        .ok()
+        .flatten();
+    let iching_summary = format_cycle_summary(ich_row.terminal_cast, next_shift.as_ref()).ok();
     Some(TimeframeSnapshot {
         timeframe: tf.as_str().to_owned(),
         open_utc,
@@ -155,6 +181,7 @@ fn build_snapshot(
         atr_percent: finite_opt(row.atr_percent),
         rssi: finite_opt(row.rssi),
         structure_power: finite_opt(row.structure_power),
+        iching_summary,
     })
 }
 
@@ -261,9 +288,19 @@ mod tests {
                 ..IndicatorRow::default()
             },
         ];
+        let iching = compute_iching_trajectory(&klines, Timeframe::H4).unwrap();
+        let forecast = compute_iching_forecast(klines[0].time, Timeframe::H4, None).unwrap();
         // Second bar closes at base + 2*step; evaluate 1ms before that close so bar 0 is latest closed.
         let now_ms = base + 2 * step - 1;
-        let snap = build_snapshot(Timeframe::H4, &klines, &indicators, now_ms).unwrap();
+        let snap = build_snapshot(
+            Timeframe::H4,
+            &klines,
+            &indicators,
+            &iching,
+            &forecast,
+            now_ms,
+        )
+        .unwrap();
         assert_eq!(snap.timeframe, "4h");
         assert_eq!(snap.open_utc, "2024-01-01T00:00:00Z");
         assert_eq!(snap.bars, 1);
@@ -272,5 +309,10 @@ mod tests {
         assert_eq!(snap.atr_percent, Some(0.032));
         assert_eq!(snap.rssi, Some(54.2));
         assert_eq!(snap.structure_power, Some(12.5));
+        assert!(
+            snap.iching_summary
+                .as_deref()
+                .is_some_and(|s| !s.is_empty())
+        );
     }
 }

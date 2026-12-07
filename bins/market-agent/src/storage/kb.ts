@@ -12,6 +12,7 @@ export const KB_TOPICS = [
   "risk-conditions",
   "cross-ticker-signals",
   "timeframe-biases",
+  "iching-cycles",
   "lessons-learned",
 ] as const;
 

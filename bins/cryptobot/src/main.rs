@@ -202,10 +202,7 @@ fn build_interactive_publication(
         let mut timeframes = BTreeMap::new();
         for dataset in datasets_for_ticker {
             validate_interactive_dataset(&dataset)?;
-            let payload = serde_json::json!({
-                "candles": dataset.records,
-                "gapZones": dataset.gap_zones,
-            });
+            let payload = dataset.to_timeframe_payload()?;
             timeframes.insert(dataset.key.timeframe, payload);
         }
         if !timeframes.is_empty() {
@@ -298,6 +295,9 @@ mod tests {
         let data: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(data["1h"]["candles"].as_array().unwrap().len(), 5);
         assert!(data["1h"]["gapZones"].is_array());
+        let forecast = data["1h"]["forecast"].as_array().unwrap();
+        assert_eq!(forecast.len(), 10);
+        assert!(forecast[0]["orig_label"].is_string());
         let _ = tokio::fs::remove_dir_all(&root).await;
     }
 }

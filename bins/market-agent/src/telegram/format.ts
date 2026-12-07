@@ -15,6 +15,16 @@ export function visibleHtmlLength(html: string): number {
   return html.replace(/<[^>]+>/g, "").replace(/&(lt|gt|amp);/g, "_").length;
 }
 
+export function formatParagraphsHtml(text: string): string {
+  const paragraphs = text
+    .trim()
+    .split(/\r?\n\s*\r?\n/)
+    .map((p) => p.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  if (paragraphs.length === 0) return "";
+  return paragraphs.map(escapeHtml).join("\n\n");
+}
+
 function formatUtcMinute(iso: string): string {
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(iso);
   return match ? `${match[1]} ${match[2]} UTC` : escapeHtml(iso);
@@ -66,33 +76,65 @@ function formatSignedPwr(val: number | null | undefined): string {
   return `${sign}${formatted}`;
 }
 
-export function formatSnapshotTable(
-  snapshots: readonly TimeframeSnapshot[],
+function formatEmaDistance(
+  close: number,
+  ema200: number | null | undefined,
 ): string {
-  const headers = ["TF", "Close", "EMA200", "ATR%", "RSSI", "Pwr"];
-  const rows = snapshots.map((s) => [
-    s.timeframe,
-    formatCompactNum(s.close),
-    formatCompactNum(s.ema200),
+  if (
+    ema200 === undefined ||
+    ema200 === null ||
+    !Number.isFinite(ema200) ||
+    !Number.isFinite(close) ||
+    ema200 === 0
+  ) {
+    return "";
+  }
+  const pct = ((close - ema200) / ema200) * 100;
+  const sign = pct >= 0 ? "+" : "";
+  return ` <i>(${sign}${pct.toFixed(1)}%)</i>`;
+}
+
+function formatSnapshotCard(s: TimeframeSnapshot): string {
+  const atr =
     s.atr_percent != null && Number.isFinite(s.atr_percent)
       ? `${(s.atr_percent * 100).toFixed(1)}%`
-      : "—",
-    s.rssi != null && Number.isFinite(s.rssi) ? s.rssi.toFixed(1) : "—",
-    formatSignedPwr(s.structure_power),
-  ]);
-  const widths = headers.map((h, col) =>
-    Math.max(h.length, ...rows.map((r) => (r[col] ?? "").length)),
-  );
-  const padRow = (cells: readonly string[]) =>
-    cells
-      .map((cell, col) =>
-        col === 0
-          ? cell.padEnd(widths[col] ?? cell.length)
-          : cell.padStart(widths[col] ?? cell.length),
-      )
-      .join(" ");
-  const sep = widths.map((w) => "-".repeat(w)).join(" ");
-  return [padRow(headers), sep, ...rows.map(padRow)].join("\n");
+      : "—";
+  const rssi =
+    s.rssi != null && Number.isFinite(s.rssi) ? s.rssi.toFixed(1) : "—";
+  const dist = formatEmaDistance(s.close, s.ema200);
+  const line1 = `• <b>${escapeHtml(s.timeframe)}</b> — Close <code>${escapeHtml(formatCompactNum(s.close))}</code> · EMA200 <code>${escapeHtml(formatCompactNum(s.ema200))}</code>${dist}`;
+  const line2 = `  ATR <code>${atr}</code> · RSSI <code>${rssi}</code> · Pwr <code>${escapeHtml(formatSignedPwr(s.structure_power))}</code>`;
+  return `${line1}\n${line2}`;
+}
+
+export function formatSnapshotSection(
+  snapshots: readonly TimeframeSnapshot[],
+): string {
+  return `<b>📊 Market Snapshot</b>\n${snapshots.map(formatSnapshotCard).join("\n")}`;
+}
+
+export function formatIchingSummaryBlock(
+  snapshots: readonly TimeframeSnapshot[],
+  ichingReasoning?: string,
+): string | null {
+  const lines = snapshots
+    .filter(
+      (s) =>
+        typeof s.iching_summary === "string" &&
+        s.iching_summary.trim().length > 0,
+    )
+    .map(
+      (s) =>
+        `• <b>${escapeHtml(s.timeframe)}:</b> ${escapeHtml((s.iching_summary ?? "").trim())}`,
+    );
+  const reasoningHtml = ichingReasoning
+    ? formatParagraphsHtml(ichingReasoning)
+    : "";
+  if (lines.length === 0 && !reasoningHtml) return null;
+  const parts = ["<b>☯️ Macro Cycle (I-Ching)</b>"];
+  if (lines.length > 0) parts.push(lines.join("\n"));
+  if (reasoningHtml) parts.push(`<blockquote>${reasoningHtml}</blockquote>`);
+  return parts.join("\n");
 }
 
 function formatPlanBlock(
@@ -128,27 +170,35 @@ export function formatDecisionCaption(decision: RecordedDecision): string {
   return fallback.slice(0, TELEGRAM_CAPTION_LIMIT);
 }
 
+function buildDecisionBlocks(
+  decision: RecordedDecision,
+  snapshots: readonly TimeframeSnapshot[],
+  summaryBudget?: number,
+): string[] {
+  const a = decision.arguments;
+  const summaryHtml = formatParagraphsHtml(a.summary);
+  const summaryParts = summaryBudget
+    ? splitTelegramText(summaryHtml, summaryBudget).map(
+        (part) => `<blockquote>${part}</blockquote>`,
+      )
+    : [`<blockquote>${summaryHtml}</blockquote>`];
+  const ichingBlock = formatIchingSummaryBlock(snapshots, a.iching_reasoning);
+  const planHeading =
+    a.trade_plans.length > 1 ? "<b>📋 Trade Plans</b>" : "<b>📋 Trade Plan</b>";
+  return [
+    `${formatHeaderLine(decision)}\n${formatMetaLine(decision)}`,
+    ...summaryParts,
+    ...(snapshots.length > 0 ? [formatSnapshotSection(snapshots)] : []),
+    ...(ichingBlock ? [ichingBlock] : []),
+    [planHeading, ...a.trade_plans.map(formatPlanBlock)].join("\n"),
+  ];
+}
+
 export function formatDecisionMessage(
   decision: RecordedDecision,
   snapshots: readonly TimeframeSnapshot[] = [],
 ): string {
-  const a = decision.arguments;
-  const parts = [
-    formatHeaderLine(decision),
-    formatMetaLine(decision),
-    "",
-    `<blockquote>${escapeHtml(a.summary.trim())}</blockquote>`,
-  ];
-  if (snapshots.length > 0) {
-    parts.push(
-      "",
-      `<b>📊 Market Snapshot</b>\n<pre>${escapeHtml(formatSnapshotTable(snapshots))}</pre>`,
-    );
-  }
-  const planHeading =
-    a.trade_plans.length > 1 ? "<b>📋 Trade Plans</b>" : "<b>📋 Trade Plan</b>";
-  parts.push("", planHeading, ...a.trade_plans.map((p) => formatPlanBlock(p)));
-  return parts.join("\n");
+  return buildDecisionBlocks(decision, snapshots).join("\n\n");
 }
 
 export function formatDecisionHtmlChunks(
@@ -159,27 +209,14 @@ export function formatDecisionHtmlChunks(
   const full = formatDecisionMessage(decision, snapshots);
   if (full.length <= maxLen) return [full];
 
-  const quoteOverhead = "<blockquote></blockquote>".length;
-  const summaryBudget = Math.max(256, maxLen - quoteOverhead);
-  const summaryParts = splitTelegramText(
-    escapeHtml(decision.arguments.summary.trim()),
-    summaryBudget,
-  ).map((part) => `<blockquote>${part}</blockquote>`);
-
-  const blocks = [
-    `${formatHeaderLine(decision)}\n${formatMetaLine(decision)}`,
-    ...summaryParts,
-    ...(snapshots.length > 0
-      ? [
-          `<b>📊 Market Snapshot</b>\n<pre>${escapeHtml(formatSnapshotTable(snapshots))}</pre>`,
-        ]
-      : []),
-    decision.arguments.trade_plans.length > 1
-      ? "<b>📋 Trade Plans</b>"
-      : "<b>📋 Trade Plan</b>",
-    ...decision.arguments.trade_plans.map((p) => formatPlanBlock(p)),
-  ];
-  return packBlocks(blocks, maxLen);
+  const summaryBudget = Math.max(
+    256,
+    maxLen - "<blockquote></blockquote>".length,
+  );
+  return packBlocks(
+    buildDecisionBlocks(decision, snapshots, summaryBudget),
+    maxLen,
+  );
 }
 
 function packBlocks(blocks: readonly string[], maxLen: number): string[] {

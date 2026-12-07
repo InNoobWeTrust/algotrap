@@ -48,6 +48,7 @@ function buildPublishTool(
       const decision: RecordedDecision = {
         counter: recorded.length + 1,
         recorded_at_utc: new Date().toISOString(),
+        notified: false,
         arguments: args,
       };
       validateRecordedDecision(decision);

@@ -11,7 +11,7 @@ import {
 } from "./kb.ts";
 import { pruneOldTranscripts } from "./retention.ts";
 
-test("seeds 10 topics, supports append/replace, and blocks invalid topics or traversal", async () => {
+test("seeds 11 topics, supports append/replace, and blocks invalid topics or traversal", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ma-kb-"));
   try {
     await seedKb(dir);

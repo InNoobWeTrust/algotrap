@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   type DecisionHistory,
+  type DeliveryUpdate,
   type RecordedDecision,
   validateRecordedDecision,
 } from "./contracts.ts";
@@ -19,7 +20,28 @@ export function createDecisionHistory(
     async recordBatch(decisions) {
       await appendDecisions(historyFile, maxEntries, decisions);
     },
+    async updateDelivery(updates) {
+      await applyDeliveryUpdates(historyFile, updates);
+    },
   };
+}
+
+async function writeHistoryAtomic(
+  historyFile: string,
+  entries: readonly RecordedDecision[],
+): Promise<void> {
+  for (const decision of entries) {
+    validateRecordedDecision(decision);
+  }
+  await mkdir(dirname(historyFile), { recursive: true, mode: 0o700 });
+  const tmpFile = join(dirname(historyFile), `.${randomUUID()}.history.tmp`);
+  try {
+    await writeFile(tmpFile, JSON.stringify(entries, null, 2), "utf8");
+    await rename(tmpFile, historyFile);
+  } catch (err) {
+    await rm(tmpFile, { force: true }).catch(() => {});
+    throw err;
+  }
 }
 
 async function appendDecisions(
@@ -31,17 +53,35 @@ async function appendDecisions(
   for (const decision of decisions) {
     validateRecordedDecision(decision);
   }
-  await mkdir(dirname(historyFile), { recursive: true, mode: 0o700 });
   const entries = await readHistory(historyFile);
   entries.push(...decisions);
-  const retained = entries.slice(-maxEntries);
-  const tmpFile = join(dirname(historyFile), `.${randomUUID()}.history.tmp`);
-  try {
-    await writeFile(tmpFile, JSON.stringify(retained, null, 2), "utf8");
-    await rename(tmpFile, historyFile);
-  } catch (err) {
-    await rm(tmpFile, { force: true }).catch(() => {});
-    throw err;
+  await writeHistoryAtomic(historyFile, entries.slice(-maxEntries));
+}
+
+async function applyDeliveryUpdates(
+  historyFile: string,
+  updates: readonly DeliveryUpdate[],
+): Promise<void> {
+  if (updates.length === 0) return;
+  const entries = await readHistory(historyFile);
+  const byKey = new Map(
+    updates.map((u) => [`${u.counter}:${u.recorded_at_utc}`, u]),
+  );
+  let changed = false;
+  const next = entries.map((entry) => {
+    const upd = byKey.get(`${entry.counter}:${entry.recorded_at_utc}`);
+    if (!upd) return entry;
+    changed = true;
+    const updated: RecordedDecision = { ...entry, notified: upd.notified };
+    if (upd.suppression_reason) {
+      updated.suppression_reason = upd.suppression_reason;
+    } else {
+      delete updated.suppression_reason;
+    }
+    return updated;
+  });
+  if (changed) {
+    await writeHistoryAtomic(historyFile, next);
   }
 }
 

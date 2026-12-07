@@ -186,11 +186,29 @@
             opacity: 1;
             pointer-events: auto;
         }
+        #iching-hover {
+            position: fixed;
+            left: 12px;
+            bottom: 12px;
+            z-index: 9998;
+            padding: 6px 10px;
+            border-radius: 6px;
+            background: rgba(18, 22, 30, 0.86);
+            border: 1px solid rgba(79, 195, 247, 0.35);
+            color: #e5e7eb;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-size: 12px;
+            line-height: 1.35;
+            pointer-events: none;
+            max-width: calc(100vw - 24px);
+            backdrop-filter: blur(4px);
+        }
     </style>
   </head>
   <body>
     <div id="container" data-symbol="" data-tf=""></div>
     <div id="loading-overlay"><wa-spinner style="font-size: 3rem; --track-width: 4px;"></wa-spinner></div>
+    <div id="iching-hover" hidden></div>
     <div id="overlay">
         <div id="fixed-title" hidden></div>
         <div id="badges">
@@ -319,9 +337,11 @@
         const atr_badge = document.getElementById('atr-percent');
         const lvrg_badge = document.getElementById('leverage');
         const loadingOverlay = document.getElementById('loading-overlay');
+        const ichingHoverEl = document.getElementById('iching-hover');
 
         let dataset = {};
         let currentTicker = null;
+        let ichingByTime = new Map();
 
         tickers.forEach(t => {
             const opt = document.createElement('wa-option');
@@ -426,6 +446,34 @@
             priceLineVisible: false,
             crosshairMarkerVisible: false,
         }, 3);
+        class IchingNowDivider {
+            constructor() { this.time = null; this.chart = null; this.requestUpdate = null; }
+            attached({ chart, requestUpdate }) { this.chart = chart; this.requestUpdate = requestUpdate; }
+            detached() { this.chart = null; this.requestUpdate = null; }
+            paneViews() {
+                return [{
+                    renderer: () => ({
+                        draw: target => {
+                            if (this.time === null || !this.chart) return;
+                            target.useBitmapCoordinateSpace(scope => {
+                                const x = this.chart.timeScale().timeToCoordinate(this.time);
+                                if (x === null) return;
+                                const px = Math.round(x * scope.horizontalPixelRatio);
+                                const ctx = scope.context;
+                                ctx.fillStyle = 'rgba(178, 181, 190, 0.55)';
+                                ctx.fillRect(px, 0, Math.max(1, Math.round(scope.horizontalPixelRatio)), scope.bitmapSize.height);
+                                ctx.fillStyle = 'rgba(221, 221, 221, 0.85)';
+                                ctx.font = `${Math.round(11 * scope.verticalPixelRatio)}px sans-serif`;
+                                ctx.fillText('NOW', px + 4 * scope.horizontalPixelRatio, 16 * scope.verticalPixelRatio);
+                            });
+                        },
+                    }),
+                }];
+            }
+            setTime(time) { this.time = time; this.requestUpdate?.(); }
+        }
+        const ichingNowDivider = new IchingNowDivider();
+        ichingOriginalSeries.attachPrimitive(ichingNowDivider);
         const markersSeries = LightweightCharts.createSeriesMarkers(candlestickSeries, []);
         const textWatermarks = [
             LightweightCharts.createTextWatermark(chart.panes()[0], { horzAlign: 'right', vertAlign: 'top' }),
@@ -435,10 +483,38 @@
         ];
 
         const finitePoints = (rows) => rows.filter(p => Number.isFinite(p.value));
+        const fmtSigned = (v) => Number.isFinite(v) ? `${v >= 0 ? '+' : ''}${v.toFixed(1)}` : '—';
+        const escHtml = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+        const buildPane3WatermarkLines = (lastBar, forecast) => {
+            if (lastBar?.iching_orig_label) {
+                const line1Parts = [`NOW: ${lastBar.iching_orig_label} (${fmtSigned(lastBar.iching_close)})`];
+                if (lastBar.iching_trans_label) line1Parts.push(`→ ${lastBar.iching_trans_label}`);
+                if (lastBar.iching_moving_line) line1Parts.push(`· L${lastBar.iching_moving_line}`);
+                const nextIdx = Array.isArray(forecast)
+                    ? forecast.findIndex(pt => pt.orig_label && pt.orig_label !== lastBar.iching_orig_label)
+                    : -1;
+                const shiftText = nextIdx >= 0
+                    ? `Next +${nextIdx + 1}b: ${forecast[nextIdx].orig_label} (${fmtSigned(forecast[nextIdx].original)})`
+                    : (Array.isArray(forecast) && forecast.length > 0 ? 'Steady across horizon' : '');
+                const line2 = [lastBar.iching_ti_yong, shiftText].filter(Boolean).join(' · ');
+                return [
+                    { text: line1Parts.join(' '), color: '#4FC3F7', fontSize: 13 },
+                    ...(line2 ? [{ text: line2, color: '#FFB74D', fontSize: 12 }] : []),
+                    { text: '本卦 Original · 变卦 Transformed · 互卦 Mutual (Q bottom-MSB)', color: '#26A69A', fontSize: 11 },
+                ];
+            }
+            return [
+                { text: '本卦 I-Ching Original average', color: '#4FC3F7', fontSize: 13 },
+                { text: '变卦 Transformed projection', color: '#FFB74D', fontSize: 13 },
+                { text: '互卦 Mutual inner band + mean', color: '#26A69A', fontSize: 13 },
+            ];
+        };
 
         const watermarkUpdate = () => {
             const tf = tf_btns.value || container.dataset.tf || chartTfs[0];
             const lastBar = dataset[tf]?.candles?.slice(-1)[0];
+            const forecast = dataset[tf]?.forecast;
             if (lastBar) {
                 if (Number.isFinite(lastBar.atr_percent)) {
                     atr_badge.style.display = '';
@@ -476,11 +552,7 @@
                     lines: [{ text: 'ATR Reversion (42, 1.618)', color: 'rgba(178, 181, 190, 0.5)', fontSize: 18 }],
                 },
                 {
-                    lines: [
-                        { text: '本卦 I-Ching Original average', color: '#4FC3F7', fontSize: 13 },
-                        { text: '变卦 Transformed projection', color: '#FFB74D', fontSize: 13 },
-                        { text: '互卦 Mutual inner band + mean', color: '#26A69A', fontSize: 13 },
-                    ],
+                    lines: buildPane3WatermarkLines(lastBar, forecast),
                 },
             ];
             Object.entries(textWatermarks).forEach(([k, v]) => v.applyOptions(watermarks[k]));
@@ -529,16 +601,79 @@
                             : 'rgba(41, 98, 255, 0.2)'
                 ),
             }))));
-            ichingOriginalSeries.setData(finitePoints(data.map(d => ({
-                time: d.time,
-                value: (Number.isFinite(d.iching_open) && Number.isFinite(d.iching_high) && Number.isFinite(d.iching_low) && Number.isFinite(d.iching_close))
-                    ? (d.iching_open + d.iching_high + d.iching_low + d.iching_close) / 4
-                    : NaN,
-            }))));
-            ichingTransformedSeries.setData(finitePoints(data.map(d => ({ time: d.time, value: d.iching_transformed_close }))));
-            ichingMutualHighSeries.setData(finitePoints(data.map(d => ({ time: d.time, value: d.iching_mutual_high }))));
-            ichingMutualLowSeries.setData(finitePoints(data.map(d => ({ time: d.time, value: d.iching_mutual_low }))));
-            ichingMutualMeanSeries.setData(finitePoints(data.map(d => ({ time: d.time, value: d.iching_mutual_mean }))));
+            const forecast = Array.isArray(tfData.forecast) ? tfData.forecast : [];
+            const forecastPoints = forecast.map(d => ({ ...d, time: Math.floor(d.time / 1000) }));
+            ichingByTime = new Map();
+            data.forEach(d => {
+                if (d.iching_orig_label) {
+                    ichingByTime.set(d.time, {
+                        isForecast: false,
+                        orig: d.iching_orig_label,
+                        trans: d.iching_trans_label,
+                        mutual: d.iching_mutual_label,
+                        movingLine: d.iching_moving_line,
+                        tiYong: d.iching_ti_yong,
+                        energy: d.iching_close,
+                    });
+                }
+            });
+            forecastPoints.forEach(d => {
+                if (d.orig_label) {
+                    ichingByTime.set(d.time, {
+                        isForecast: true,
+                        orig: d.orig_label,
+                        trans: d.trans_label,
+                        mutual: d.mutual_label,
+                        movingLine: d.moving_line,
+                        tiYong: d.ti_yong,
+                        energy: d.original,
+                    });
+                }
+            });
+
+            ichingOriginalSeries.setData([
+                ...finitePoints(data.map(d => ({
+                    time: d.time,
+                    value: (Number.isFinite(d.iching_open) && Number.isFinite(d.iching_high) && Number.isFinite(d.iching_low) && Number.isFinite(d.iching_close))
+                        ? (d.iching_open + d.iching_high + d.iching_low + d.iching_close) / 4
+                        : NaN,
+                }))),
+                ...finitePoints(forecastPoints.map(d => ({ time: d.time, value: d.original, color: 'rgba(79, 195, 247, 0.55)' }))),
+            ]);
+            ichingTransformedSeries.setData([
+                ...finitePoints(data.map(d => ({ time: d.time, value: d.iching_transformed_close }))),
+                ...finitePoints(forecastPoints.map(d => ({ time: d.time, value: d.transformed, color: 'rgba(255, 183, 77, 0.30)' }))),
+            ]);
+            const projectedMutualColors = {
+                topLineColor: 'rgba(38, 166, 154, 0.30)',
+                topFillColor1: 'rgba(38, 166, 154, 0.08)',
+                topFillColor2: 'rgba(38, 166, 154, 0.00)',
+                bottomLineColor: 'rgba(239, 83, 80, 0.30)',
+                bottomFillColor1: 'rgba(239, 83, 80, 0.00)',
+                bottomFillColor2: 'rgba(239, 83, 80, 0.08)',
+            };
+            ichingMutualHighSeries.setData([
+                ...finitePoints(data.map(d => ({ time: d.time, value: d.iching_mutual_high }))),
+                ...finitePoints(forecastPoints.map(d => ({ time: d.time, value: d.mutual_high, ...projectedMutualColors }))),
+            ]);
+            ichingMutualLowSeries.setData([
+                ...finitePoints(data.map(d => ({ time: d.time, value: d.iching_mutual_low }))),
+                ...finitePoints(forecastPoints.map(d => ({ time: d.time, value: d.mutual_low, ...projectedMutualColors }))),
+            ]);
+            ichingMutualMeanSeries.setData([
+                ...finitePoints(data.map(d => ({ time: d.time, value: d.iching_mutual_mean }))),
+                ...finitePoints(forecastPoints.map(d => ({
+                    time: d.time,
+                    value: d.mutual_mean,
+                    topLineColor: 'rgba(110, 231, 183, 0.30)',
+                    bottomLineColor: 'rgba(252, 165, 165, 0.30)',
+                    topFillColor1: 'rgba(45, 218, 178, 0.00)',
+                    topFillColor2: 'rgba(45, 218, 178, 0.00)',
+                    bottomFillColor1: 'rgba(255, 110, 118, 0.00)',
+                    bottomFillColor2: 'rgba(255, 110, 118, 0.00)',
+                }))),
+            ]);
+            ichingNowDivider.setTime(forecastPoints.length > 0 ? forecastPoints[0].time : null);
 
             const markers = [];
             data.forEach(d => {
@@ -563,11 +698,34 @@
 
             const len = data.length;
             if (len > 0) {
-                chart.timeScale().setVisibleLogicalRange({ from: len - 128, to: len + 5 });
+                const rightPad = Math.max(5, forecastPoints.length + 2);
+                chart.timeScale().setVisibleLogicalRange({ from: len - 128, to: len + rightPad });
             }
             applyPaneSizing();
             requestAnimationFrame(() => requestAnimationFrame(() => window.__chartlibMarkReady?.()));
         };
+
+        chart.subscribeCrosshairMove((param) => {
+            if (!param?.time || typeof param.time !== 'number') {
+                ichingHoverEl.hidden = true;
+                return;
+            }
+            const info = ichingByTime.get(param.time);
+            if (!info) {
+                ichingHoverEl.hidden = true;
+                return;
+            }
+            const prefix = info.isForecast ? '<b>FORECAST</b> · ' : '';
+            const line1 = `${prefix}${escHtml(info.orig)} (${fmtSigned(info.energy)})${info.trans ? ` → ${escHtml(info.trans)}` : ''}`;
+            const line2Parts = [];
+            if (info.movingLine) line2Parts.push(`L${info.movingLine}`);
+            if (info.mutual) line2Parts.push(`Mutual: ${escHtml(info.mutual)}`);
+            if (info.tiYong) line2Parts.push(escHtml(info.tiYong));
+            ichingHoverEl.innerHTML = line2Parts.length > 0
+                ? `${line1}<br/><span style="color:#9ca3af">${line2Parts.join(' · ')}</span>`
+                : line1;
+            ichingHoverEl.hidden = false;
+        });
 
         const resizeObserver = new ResizeObserver(() => {
             requestAnimationFrame(applyPaneSizing);

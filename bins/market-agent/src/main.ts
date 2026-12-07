@@ -6,41 +6,124 @@ import {
   loadConfig,
   redactSecrets,
 } from "./config.ts";
-import { publishDecisions } from "./telegram/publisher.ts";
+import type {
+  DeliveryUpdate,
+  RecordedDecision,
+} from "./decisions/contracts.ts";
+import { evaluateNotificationPolicy } from "./decisions/dedup.ts";
+import { formatDecisionMessage } from "./telegram/format.ts";
+import {
+  type DecisionDelivery,
+  publishDecisions,
+} from "./telegram/publisher.ts";
 
-async function runCycle(config: AppConfig): Promise<void> {
-  const { decisions } = await runAnalysisSession(config);
-  const deliveries = [];
+function decisionKey(d: RecordedDecision): string {
+  return `${d.counter}:${d.recorded_at_utc}`;
+}
+
+async function prepareDeliveries(
+  config: AppConfig,
+  decisions: readonly RecordedDecision[],
+  priorHistory: readonly RecordedDecision[],
+  dryRun: boolean,
+): Promise<{ deliveries: DecisionDelivery[]; totalCharts: number }> {
+  const seenHistory = [...priorHistory];
+  const deliveries: DecisionDelivery[] = [];
   let totalCharts = 0;
 
   for (const decision of decisions) {
-    const shouldNotify =
-      decision.arguments.action !== "WAIT" || config.notifyWait;
-    const visuals = shouldNotify
-      ? await captureDecisionCharts(config, decision)
-      : { charts: [], snapshots: [] };
+    const verdict = evaluateNotificationPolicy(
+      decision,
+      seenHistory,
+      config.notifyWait,
+    );
+    const visuals =
+      dryRun || verdict.notify
+        ? await captureDecisionCharts(config, decision)
+        : { charts: [], snapshots: [] };
     totalCharts += visuals.charts.length;
     deliveries.push({
       decision,
       charts: visuals.charts,
       snapshots: visuals.snapshots,
+      ...(verdict.notify ? {} : { suppressedReason: verdict.reason }),
     });
+    if (verdict.notify) {
+      seenHistory.push({ ...decision, notified: true });
+    }
+  }
+  return { deliveries, totalCharts };
+}
+
+function logDryRun(
+  sessionFile: string | undefined,
+  deliveries: readonly DecisionDelivery[],
+  totalCharts: number,
+): void {
+  console.log(`Session transcript: ${sessionFile ?? "none"}`);
+  for (const delivery of deliveries) {
+    const verdict = delivery.suppressedReason
+      ? `SUPPRESSED (${delivery.suppressedReason})`
+      : "NOTIFY";
+    console.log(`=== DRY-RUN DECISION [${verdict}] ===`);
+    console.log(JSON.stringify(delivery.decision, null, 2));
+    console.log("=== DRY-RUN TELEGRAM HTML ===");
+    console.log(formatDecisionMessage(delivery.decision, delivery.snapshots));
+  }
+  console.log(
+    `Dry-run complete: recorded=${deliveries.length}, charts=${totalCharts}`,
+  );
+}
+
+async function runCycle(config: AppConfig, dryRun: boolean): Promise<void> {
+  const { decisions, priorHistory, sessionFile, updateDelivery } =
+    await runAnalysisSession(config);
+  const { deliveries, totalCharts } = await prepareDeliveries(
+    config,
+    decisions,
+    priorHistory,
+    dryRun,
+  );
+
+  if (dryRun) {
+    logDryRun(sessionFile, deliveries, totalCharts);
+    return;
   }
 
+  const deliveredKeys = new Set<string>();
   const report = await publishDecisions(
     config.telegramBotToken,
     config.telegramChatId,
     config.notifyWait,
     deliveries,
+    {
+      onSent: (sentDecision) => {
+        deliveredKeys.add(decisionKey(sentDecision));
+      },
+    },
   );
+  const updates: DeliveryUpdate[] = deliveries.map((d) => {
+    const sent = deliveredKeys.has(decisionKey(d.decision));
+    return {
+      counter: d.decision.counter,
+      recorded_at_utc: d.decision.recorded_at_utc,
+      notified: sent,
+      ...(!sent && d.suppressedReason
+        ? { suppression_reason: d.suppressedReason }
+        : {}),
+    };
+  });
+  await updateDelivery(updates);
+
   console.log(
-    `Scan complete: recorded=${decisions.length}, notified=${report.sent}, charts=${totalCharts}, skipped_wait=${report.skippedWait}`,
+    `Scan complete: recorded=${decisions.length}, notified=${report.sent}, charts=${totalCharts}, skipped_wait=${report.skippedWait}, skipped_duplicate=${report.skippedDuplicate}`,
   );
 }
 
 async function main(): Promise<void> {
-  const once = process.argv.includes("--once");
-  const config = loadConfig();
+  const dryRun = process.argv.includes("--dry-run");
+  const once = process.argv.includes("--once") || dryRun;
+  const config = loadConfig(process.env, process.execPath, { dryRun });
   const secrets = [
     config.llmApiKey,
     config.telegramBotToken,
@@ -49,7 +132,7 @@ async function main(): Promise<void> {
 
   if (once) {
     try {
-      await runCycle(config);
+      await runCycle(config, dryRun);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`Scan failed: ${redactSecrets(msg, secrets)}`);
@@ -67,7 +150,7 @@ async function main(): Promise<void> {
 
   while (running) {
     try {
-      await runCycle(config);
+      await runCycle(config, false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`Scheduled scan failed: ${redactSecrets(msg, secrets)}`);

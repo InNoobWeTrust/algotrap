@@ -14,7 +14,10 @@ import {
   redactSecrets,
   tickerProfilesJson,
 } from "../config.ts";
-import type { RecordedDecision } from "../decisions/contracts.ts";
+import type {
+  DeliveryUpdate,
+  RecordedDecision,
+} from "../decisions/contracts.ts";
 import { createDecisionHistory } from "../decisions/history.ts";
 import { createDecisionTools } from "../decisions/tools.ts";
 import { seedKb } from "../storage/kb.ts";
@@ -25,7 +28,9 @@ import { createConfiguredProvider } from "./provider.ts";
 
 export interface SessionRunResult {
   decisions: RecordedDecision[];
+  priorHistory: RecordedDecision[];
   sessionFile: string | undefined;
+  updateDelivery: (updates: readonly DeliveryUpdate[]) => Promise<void>;
 }
 
 const ACTIVE_TOOLS = [
@@ -62,6 +67,7 @@ export async function runAnalysisSession(
     join(config.stateDir, "history.json"),
     config.historyMaxEntries,
   );
+  const priorHistory = await history.readRecent();
   const decisionTools = createDecisionTools(history);
   const kbTools = createKbTools(config.stateDir);
   const provider = await createConfiguredProvider(config);
@@ -88,22 +94,28 @@ export async function runAnalysisSession(
     );
   }
 
-  return await executeSession(
+  const decisions = await executeSession(
     session,
     decisionTools,
     config,
     manager.getSessionFile(),
     closeTransports,
   );
+  return {
+    decisions,
+    priorHistory,
+    sessionFile: manager.getSessionFile(),
+    updateDelivery: history.updateDelivery,
+  };
 }
 
 async function executeSession(
   session: Awaited<ReturnType<typeof createAgentSession>>["session"],
   decisionTools: ReturnType<typeof createDecisionTools>,
   config: AppConfig,
-  sessionFile: string | undefined,
+  _sessionFile: string | undefined,
   closeTransports: () => Promise<void>,
-): Promise<SessionRunResult> {
+): Promise<RecordedDecision[]> {
   const maxTurns = Math.max(16, 32 * config.tickers.length);
   let turns = 0;
   let abortReason: string | undefined;
@@ -131,8 +143,7 @@ async function executeSession(
     });
     await session.waitForIdle();
     verifySessionOutcome(session, abortReason, config);
-    const decisions = await decisionTools.commit();
-    return { decisions, sessionFile };
+    return await decisionTools.commit();
   } finally {
     decisionTools.freeze();
     clearTimeout(timer);
