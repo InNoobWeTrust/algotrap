@@ -1,6 +1,6 @@
 # `cryptobot` Roadmap
 
-One-shot Rust static chart-site producer deployed via GitHub Actions to Cloudflare R2. See [README.md](README.md).
+One-shot Rust static chart-site producer deployed via GitHub Actions to Cloudflare R2. See [README.md](../README.md).
 
 ## Current State
 - Fetches configured `TICKERS` across `CHART_TFS` from BingX concurrently, computes indicators + I-Ching trajectories + forward calendar `forecast` records via `algotrap-core`, validates via `chartlib`, and emits `output/index.html` + `output/data/<symbol>.json`.

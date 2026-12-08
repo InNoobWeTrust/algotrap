@@ -1,6 +1,6 @@
 # `algotrap-mcp` Roadmap
 
-Stateless Rust stdio MCP server (4 grouped market tools) and `render-chart` standalone HTML + snapshot CLI. See [README.md](README.md).
+Stateless Rust stdio MCP server (4 grouped market tools) and `render-chart` standalone HTML + snapshot CLI. See [README.md](../README.md).
 
 ## Current State
 - MCP tools: `bingx_futures_bars`, `bingx_futures_indicators`, `atr_gap_zones`, and `iching_plum_blossom` (3 flat modes: instant RFC3339, candle-aligned + optional `forecast_bars`, and pure calendar `{timeframe, horizon_bars?, from_datetime?, leap_month_policy?}` returning `current`, `forecast`, and `transitions`).

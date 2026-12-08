@@ -44,6 +44,23 @@ async function writeHistoryAtomic(
   }
 }
 
+function collapsePriorUnnotifiedWait(
+  entries: RecordedDecision[],
+  decision: RecordedDecision,
+): void {
+  if (decision.arguments.action !== "WAIT" || decision.notified === true) {
+    return;
+  }
+  const sym = decision.arguments.symbol.trim().toLowerCase();
+  const lastIdx = entries.findLastIndex(
+    (entry) => entry.arguments.symbol.trim().toLowerCase() === sym,
+  );
+  const prior = lastIdx >= 0 ? entries[lastIdx] : undefined;
+  if (prior && prior.arguments.action === "WAIT" && prior.notified !== true) {
+    entries.splice(lastIdx, 1);
+  }
+}
+
 async function appendDecisions(
   historyFile: string,
   maxEntries: number,
@@ -54,7 +71,10 @@ async function appendDecisions(
     validateRecordedDecision(decision);
   }
   const entries = await readHistory(historyFile);
-  entries.push(...decisions);
+  for (const decision of decisions) {
+    collapsePriorUnnotifiedWait(entries, decision);
+    entries.push(decision);
+  }
   await writeHistoryAtomic(historyFile, entries.slice(-maxEntries));
 }
 

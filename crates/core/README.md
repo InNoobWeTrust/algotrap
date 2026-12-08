@@ -7,4 +7,4 @@ Shared Rust library providing:
 - `indicators`: selective 20-indicator dependency graph (`compute_indicators`), timeframe-duration I-Ching trajectories (`compute_iching_trajectory`), pure-Rust gap-zone extraction (`extract_recent_gap_zones`), and flat chart record builder (`build_chart_rows`)
 - `time_utils`: UTC candle-close and schedule-alignment helpers
 
-See [ROADMAP.md](ROADMAP.md) for active package work and verification commands.
+See [docs/roadmap.md](docs/roadmap.md) for active package work and verification commands.

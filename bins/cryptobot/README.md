@@ -6,4 +6,4 @@ Reads `TICKERS` and `CHART_TFS`, fetches BingX klines, computes indicators/I-Chi
 
 Pass `--loop` only for local continuous testing; production updates run strictly on the scheduled CI workflow.
 
-See [ROADMAP.md](ROADMAP.md) for active package work and verification commands.
+See [docs/roadmap.md](docs/roadmap.md) for active package work and verification commands.

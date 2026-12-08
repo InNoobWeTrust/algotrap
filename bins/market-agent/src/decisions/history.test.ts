@@ -155,3 +155,47 @@ test("requires iching_reasoning for new publications while reading legacy histor
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("collapses consecutive unnotified WAIT entries per symbol while keeping directional and notified records", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ma-hist-collapse-"));
+  try {
+    const file = join(dir, "history.json");
+    const history = createDecisionHistory(file, 50);
+    await history.recordBatch([
+      {
+        counter: 1,
+        recorded_at_utc: "2026-12-08T00:00:00.000Z",
+        notified: true,
+        arguments: longArgs(),
+      },
+      {
+        counter: 2,
+        recorded_at_utc: "2026-12-08T00:30:00.000Z",
+        notified: false,
+        arguments: waitArgs(),
+      },
+    ]);
+    await history.recordBatch([
+      {
+        counter: 1,
+        recorded_at_utc: "2026-12-08T01:00:00.000Z",
+        notified: false,
+        arguments: waitArgs(),
+      },
+      {
+        counter: 2,
+        recorded_at_utc: "2026-12-08T01:30:00.000Z",
+        notified: false,
+        arguments: { ...waitArgs(), symbol: "BTC-USDT" },
+      },
+    ]);
+    const recent = await history.readRecent();
+    expect(recent.length).toBe(3);
+    expect(
+      recent.map((e) => `${e.arguments.symbol}:${e.arguments.action}`),
+    ).toEqual(["BTC-USDT:LONG", "ETH-USDT:WAIT", "BTC-USDT:WAIT"]);
+    expect(recent[1]?.recorded_at_utc).toBe("2026-12-08T01:00:00.000Z");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

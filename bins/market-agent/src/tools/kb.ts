@@ -18,7 +18,14 @@ const writeParams = Type.Object({
   ),
 });
 
-export function createKbTools(stateDir: string): ToolDefinition[] {
+export interface KbToolOptions {
+  readOnly?: boolean;
+}
+
+export function createKbTools(
+  stateDir: string,
+  options: KbToolOptions = {},
+): ToolDefinition[] {
   const listTool: ToolDefinition<typeof emptyParams, unknown> = {
     name: "list_kb",
     label: "List knowledge base",
@@ -61,9 +68,12 @@ export function createKbTools(stateDir: string): ToolDefinition[] {
     },
   };
 
-  return [
+  const tools = [
     listTool as unknown as ToolDefinition,
     readTool as unknown as ToolDefinition,
-    writeTool as unknown as ToolDefinition,
   ];
+  if (!options.readOnly) {
+    tools.push(writeTool as unknown as ToolDefinition);
+  }
+  return tools;
 }

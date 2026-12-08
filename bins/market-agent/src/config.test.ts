@@ -19,19 +19,42 @@ describe("loadConfig", () => {
     const cfg = loadConfig(baseEnv(), "/app/market-agent");
     expect(cfg.notifyWait).toBe(false);
     expect(cfg.llmApiBase).toBe("http://litellm:4000/v1");
-    expect(cfg.scanIntervalSecs).toBe(900);
+    expect(cfg.scanCron).toBe("1,31 * * * *");
+    expect(cfg.scanTimezone).toBe("UTC");
+    expect(cfg.scanHeadroomSecs).toBe(300);
+    expect(cfg.dreamEnabled).toBe(true);
     expect(cfg.chartTfs).toEqual(["4h"]);
     expect(cfg.tickers[0]?.symbol).toBe("BTC-USDT");
   });
 
-  test("enables NOTIFY_WAIT when explicitly true", () => {
+  test("parses explicit schedule overrides and allows zero SCAN_HEADROOM_SECS", () => {
     const cfg = loadConfig(
-      baseEnv({ NOTIFY_WAIT: "true", SCAN_INTERVAL_SECS: "300" }),
+      baseEnv({
+        NOTIFY_WAIT: "true",
+        SCAN_CRON: "0 * * * *",
+        SCAN_TIMEZONE: "Asia/Ho_Chi_Minh",
+        SCAN_HEADROOM_SECS: "0",
+        DREAM_ENABLED: "false",
+      }),
     );
     expect(cfg.notifyWait).toBe(true);
-    expect(cfg.scanIntervalSecs).toBe(300);
+    expect(cfg.scanCron).toBe("0 * * * *");
+    expect(cfg.scanTimezone).toBe("Asia/Ho_Chi_Minh");
+    expect(cfg.scanHeadroomSecs).toBe(0);
+    expect(cfg.dreamEnabled).toBe(false);
   });
 
+  test("rejects negative or non-integer SCAN_HEADROOM_SECS", () => {
+    expect(() => loadConfig(baseEnv({ SCAN_HEADROOM_SECS: "-1" }))).toThrow(
+      "SCAN_HEADROOM_SECS",
+    );
+    expect(() => loadConfig(baseEnv({ SCAN_HEADROOM_SECS: "12.5" }))).toThrow(
+      "SCAN_HEADROOM_SECS",
+    );
+  });
+});
+
+describe("loadConfig security and dryRun", () => {
   test("redacts configured secrets from diagnostics", () => {
     const msg =
       "Error calling sk-secret-key-value and 123456:telegram-secret-token";

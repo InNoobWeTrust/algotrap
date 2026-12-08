@@ -6,11 +6,11 @@ Workspace-level milestone and package tracking for `algotrap`. See [docs/archite
 
 | Package | Role | Current Focus | Tracker |
 |---|---|---|---|
-| `crates/core` | TA operators, BingX client, `Q`-encoded I-Ching & Ti/Yong math | Hardening cycle horizons & empirical evaluation hooks | [crates/core/ROADMAP.md](crates/core/ROADMAP.md) |
-| `crates/chartlib` | Shared LWC 5 + Web Awesome 3 contract and HTML renderer | Visual polish & Browserless snapshot regression checks | [crates/chartlib/ROADMAP.md](crates/chartlib/ROADMAP.md) |
-| `bins/algotrap-mcp` | Stateless 4-tool stdio MCP server & `render-chart` CLI | Multi-TF response budgeting & transition summaries | [bins/algotrap-mcp/ROADMAP.md](bins/algotrap-mcp/ROADMAP.md) |
-| `bins/cryptobot` | One-shot static chart-site generator (R2 CI) | Verifying live `forecast` JSON payloads on R2 | [bins/cryptobot/ROADMAP.md](bins/cryptobot/ROADMAP.md) |
-| `bins/market-agent` | Bun/TS Pi SDK analyst, KB persistence, Telegram publisher | Live Telegram `NOTIFY_WAIT=true` & k8s rollout | [bins/market-agent/ROADMAP.md](bins/market-agent/ROADMAP.md) |
+| `crates/core` | TA operators, BingX client, `Q`-encoded I-Ching & Ti/Yong math | Hardening cycle horizons & empirical evaluation hooks | [crates/core/docs/roadmap.md](crates/core/docs/roadmap.md) |
+| `crates/chartlib` | Shared LWC 5 + Web Awesome 3 contract and HTML renderer | Visual polish & Browserless snapshot regression checks | [crates/chartlib/docs/roadmap.md](crates/chartlib/docs/roadmap.md) |
+| `bins/algotrap-mcp` | Stateless 4-tool stdio MCP server & `render-chart` CLI | Multi-TF response budgeting & transition summaries | [bins/algotrap-mcp/docs/roadmap.md](bins/algotrap-mcp/docs/roadmap.md) |
+| `bins/cryptobot` | One-shot static chart-site generator (R2 CI) | Verifying live `forecast` JSON payloads on R2 | [bins/cryptobot/docs/roadmap.md](bins/cryptobot/docs/roadmap.md) |
+| `bins/market-agent` | Bun/TS Pi SDK analyst, KB persistence, Telegram publisher | Empirical calibration of `iching-cycles.md` & daily dream consolidation | [bins/market-agent/docs/roadmap.md](bins/market-agent/docs/roadmap.md) |
 
 ---
 
@@ -22,8 +22,8 @@ Workspace-level milestone and package tracking for `algotrap`. See [docs/archite
 - **Agent tool & reasoning (`bins/algotrap-mcp`, `bins/market-agent`):** Extended `iching_plum_blossom` to 3 flat modes (instant, candle-aligned + `forecast_bars`, pure calendar `horizon_bars`) with enriched classical readings + `transitions`; added `iching-cycles` KB topic (11 topics), `Macro Cycle (I-Ching)` Telegram HTML block, scan prompt guidance, and `--dry-run` mode. Verified end-to-end with OpenRouter `~openai/gpt-luna-latest`.
 
 ### Remaining
-- [ ] Run live Telegram delivery test with `NOTIFY_WAIT=true` and `BROWSERLESS_URL` to visually verify the delivered message + PNG charts in Telegram.
-- [ ] Build updated container image (`bins/market-agent/deployment/Dockerfile`) and roll out to Kubernetes (`bins/market-agent/k8s/deployment.yaml`).
+- [x] Run live Telegram delivery test with `NOTIFY_WAIT=true` and `BROWSERLESS_URL` to visually verify the delivered message + PNG charts in Telegram.
+- [x] Build updated container image (`bins/market-agent/deployment/Dockerfile`) and roll out to Kubernetes (`bins/market-agent/k8s/deployment.yaml`).
 - [ ] Review `iching-cycles.md` observations after multi-day live runs and consolidate empirical patterns.
 
 ---

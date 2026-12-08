@@ -29,6 +29,12 @@ export function createDecisionTools(history: DecisionHistory) {
   };
 }
 
+export function createReadOnlyDecisionTools(
+  history: DecisionHistory,
+): ToolDefinition[] {
+  return [buildRecentTool(history, []) as unknown as ToolDefinition];
+}
+
 function buildPublishTool(
   recorded: RecordedDecision[],
   state: { frozen: boolean },

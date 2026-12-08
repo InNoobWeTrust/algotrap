@@ -1,6 +1,6 @@
 # `algotrap-core` Roadmap
 
-Shared pure-Rust library for market models, BingX perpetual-futures klines, synchronous TA operators, selective indicator graph, and Plum Blossom I-Ching computation. See [README.md](README.md).
+Shared pure-Rust library for market models, BingX perpetual-futures klines, synchronous TA operators, selective indicator graph, and Plum Blossom I-Ching computation. See [README.md](../README.md).
 
 ## Current State
 - `model`: `Kline`, `Timeframe` (`1m`–`1M`), `GapDirection`, `ValidatedTicker`.

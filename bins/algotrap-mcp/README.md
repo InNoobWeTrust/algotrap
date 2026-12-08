@@ -21,4 +21,4 @@ algotrap-mcp render-chart '{"symbol":"BTC-USDT","timeframes":["4h"],"sl_percent"
 
 Writes `{ "symbol": "...", "charts": { "<tf>": "<html>..." }, "snapshots": { "<tf>": { ... } } }` to stdout.
 
-See [ROADMAP.md](ROADMAP.md) for active package work and verification commands.
+See [docs/roadmap.md](docs/roadmap.md) for active package work and verification commands.

@@ -1,4 +1,7 @@
-import { runAnalysisSession } from "./agent/session.ts";
+import {
+  runAnalysisSession,
+  runConsolidationSession,
+} from "./agent/session.ts";
 import { captureDecisionCharts } from "./charts/capture.ts";
 import {
   type AppConfig,
@@ -11,6 +14,8 @@ import type {
   RecordedDecision,
 } from "./decisions/contracts.ts";
 import { evaluateNotificationPolicy } from "./decisions/dedup.ts";
+import { startScheduler } from "./scheduler.ts";
+import { withStateLock } from "./storage/lock.ts";
 import { formatDecisionMessage } from "./telegram/format.ts";
 import {
   type DecisionDelivery,
@@ -75,9 +80,15 @@ function logDryRun(
   );
 }
 
-async function runCycle(config: AppConfig, dryRun: boolean): Promise<void> {
+async function runCycle(
+  config: AppConfig,
+  dryRun: boolean,
+  timeoutMs?: number,
+): Promise<void> {
   const { decisions, priorHistory, sessionFile, updateDelivery } =
-    await runAnalysisSession(config);
+    await withStateLock(config.stateDir, "scan", () =>
+      runAnalysisSession(config, timeoutMs),
+    );
   const { deliveries, totalCharts } = await prepareDeliveries(
     config,
     decisions,
@@ -113,17 +124,59 @@ async function runCycle(config: AppConfig, dryRun: boolean): Promise<void> {
         : {}),
     };
   });
-  await updateDelivery(updates);
+  await withStateLock(config.stateDir, "scan-delivery", () =>
+    updateDelivery(updates),
+  );
 
   console.log(
     `Scan complete: recorded=${decisions.length}, notified=${report.sent}, charts=${totalCharts}, skipped_wait=${report.skippedWait}, skipped_duplicate=${report.skippedDuplicate}`,
   );
 }
 
+async function runDreamCycle(
+  config: AppConfig,
+  timeoutMs?: number,
+): Promise<void> {
+  const { sessionFile, kbSummaries } = await withStateLock(
+    config.stateDir,
+    "dream",
+    () => runConsolidationSession(config, timeoutMs),
+  );
+  const summaryText = kbSummaries
+    .map((s) => `${s.topic}:${s.chars}`)
+    .join(", ");
+  console.log(
+    `Dream cycle complete: session=${sessionFile ?? "none"}, kb=[${summaryText}]`,
+  );
+}
+
+async function runSingleShot(
+  config: AppConfig,
+  dream: boolean,
+  dryRun: boolean,
+  secrets: readonly string[],
+): Promise<void> {
+  try {
+    if (dream) {
+      await runDreamCycle(config);
+    } else {
+      await runCycle(config, dryRun);
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`Scan failed: ${redactSecrets(msg, secrets)}`);
+    process.exit(1);
+  }
+}
+
 async function main(): Promise<void> {
+  const dream =
+    process.argv.includes("--dream") || process.argv.includes("--consolidate");
   const dryRun = process.argv.includes("--dry-run");
-  const once = process.argv.includes("--once") || dryRun;
-  const config = loadConfig(process.env, process.execPath, { dryRun });
+  const once = process.argv.includes("--once") || dryRun || dream;
+  const config = loadConfig(process.env, process.execPath, {
+    dryRun: dryRun || dream,
+  });
   const secrets = [
     config.llmApiKey,
     config.telegramBotToken,
@@ -131,45 +184,18 @@ async function main(): Promise<void> {
   ];
 
   if (once) {
-    try {
-      await runCycle(config, dryRun);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`Scan failed: ${redactSecrets(msg, secrets)}`);
-      process.exit(1);
-    }
+    await runSingleShot(config, dream, dryRun, secrets);
     return;
   }
 
-  let running = true;
-  const stop = () => {
-    running = false;
-  };
-  process.on("SIGINT", stop);
-  process.on("SIGTERM", stop);
-
-  while (running) {
-    try {
-      await runCycle(config, false);
-    } catch (err) {
+  await startScheduler(config, {
+    onScan: (deadlineMs) => runCycle(config, false, deadlineMs),
+    onDream: (deadlineMs) => runDreamCycle(config, deadlineMs),
+    onError: (mode, err) => {
       const msg = err instanceof Error ? err.message : String(err);
-      console.error(`Scheduled scan failed: ${redactSecrets(msg, secrets)}`);
-    }
-    if (!running) break;
-    await sleepInterruptible(config.scanIntervalSecs * 1_000, () => !running);
-  }
-}
-
-async function sleepInterruptible(
-  ms: number,
-  isStopped: () => boolean,
-): Promise<void> {
-  const step = 1_000;
-  let remaining = ms;
-  while (remaining > 0 && !isStopped()) {
-    await Bun.sleep(Math.min(step, remaining));
-    remaining -= step;
-  }
+      console.error(`Scheduled ${mode} failed: ${redactSecrets(msg, secrets)}`);
+    },
+  });
 }
 
 if (import.meta.main) {

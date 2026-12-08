@@ -22,7 +22,10 @@ export interface AppConfig {
   browserlessUrl?: string;
   stateDir: string;
   mcpBin: string;
-  scanIntervalSecs: number;
+  scanCron: string;
+  scanTimezone: string;
+  scanHeadroomSecs: number;
+  dreamEnabled: boolean;
   notifyWait: boolean;
   retentionDays: number;
   historyMaxEntries: number;
@@ -110,11 +113,7 @@ export function loadConfig(
     browserlessUrl: env.BROWSERLESS_URL?.trim() || undefined,
     stateDir: resolveStateDir(env),
     mcpBin: resolveMcpBin(env, execPath),
-    scanIntervalSecs: parsePosInt(
-      env.SCAN_INTERVAL_SECS,
-      900,
-      "SCAN_INTERVAL_SECS",
-    ),
+    ...loadScheduleConfig(env),
     notifyWait: parseBool(env.NOTIFY_WAIT, false),
     retentionDays: parsePosInt(
       env.MARKET_AGENT_RETENTION_DAYS,
@@ -131,6 +130,20 @@ export function loadConfig(
       600_000,
       "MARKET_AGENT_TIMEOUT_MS",
     ),
+  };
+}
+
+function loadScheduleConfig(env: EnvSource) {
+  return {
+    scanCron: env.SCAN_CRON?.trim() || "1,31 * * * *",
+    scanTimezone: env.SCAN_TIMEZONE?.trim() || "UTC",
+    scanHeadroomSecs: parseIntWithMin(
+      env.SCAN_HEADROOM_SECS,
+      300,
+      "SCAN_HEADROOM_SECS",
+      0,
+    ),
+    dreamEnabled: parseBool(env.DREAM_ENABLED, true),
   };
 }
 
@@ -245,10 +258,20 @@ function parsePosInt(
   fallback: number,
   name: string,
 ): number {
+  return parseIntWithMin(raw, fallback, name, 1);
+}
+
+function parseIntWithMin(
+  raw: string | undefined,
+  fallback: number,
+  name: string,
+  min: number,
+): number {
   if (!raw?.trim()) return fallback;
   const n = Number(raw);
-  if (!Number.isSafeInteger(n) || n <= 0) {
-    throw new Error(`${name} must be a positive integer`);
+  if (!Number.isSafeInteger(n) || n < min) {
+    const label = min === 0 ? "non-negative" : "positive";
+    throw new Error(`${name} must be a ${label} integer`);
   }
   return n;
 }

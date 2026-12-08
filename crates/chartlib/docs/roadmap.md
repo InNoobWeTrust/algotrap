@@ -1,6 +1,6 @@
 # `chartlib` Roadmap
 
-Shared chart document contracts (`DatasetKey`, `InteractiveDataset`, `ForecastRecord`, `FixedChartDocument`) and Lightweight Charts 5.0.8 + Web Awesome 3.14.0 HTML renderer. See [README.md](README.md).
+Shared chart document contracts (`DatasetKey`, `InteractiveDataset`, `ForecastRecord`, `FixedChartDocument`) and Lightweight Charts 5.0.8 + Web Awesome 3.14.0 HTML renderer. See [README.md](../README.md).
 
 ## Current State
 - Validates strictly increasing candle timestamps, gap-zone bounds, and forward-only finite `ForecastRecord` arrays (`validate_interactive_dataset`, `forecast_records_from_bars`, `to_timeframe_payload`).
