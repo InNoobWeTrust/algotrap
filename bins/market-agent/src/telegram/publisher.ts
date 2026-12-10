@@ -2,6 +2,7 @@ import { Api, InputFile } from "grammy";
 import type { ChartImage, TimeframeSnapshot } from "../charts/capture.ts";
 import { redactSecrets } from "../config.ts";
 import type { RecordedDecision } from "../decisions/contracts.ts";
+import type { SuppressionReason } from "../decisions/dedup.ts";
 import {
   formatDecisionCaption,
   formatDecisionHtmlChunks,
@@ -14,11 +15,18 @@ export interface DecisionDelivery {
   decision: RecordedDecision;
   charts: ChartImage[];
   snapshots?: readonly TimeframeSnapshot[];
+  suppressedReason?: SuppressionReason;
 }
 
 export interface PublishReport {
   sent: number;
   skippedWait: number;
+  skippedDuplicate: number;
+}
+
+export interface PublishOptions {
+  api?: Api;
+  onSent?: (decision: RecordedDecision) => Promise<void> | void;
 }
 
 export async function publishDecisions(
@@ -26,21 +34,31 @@ export async function publishDecisions(
   chatId: string,
   notifyWait: boolean,
   items: readonly DecisionDelivery[],
-  apiInstance?: Api,
+  options: PublishOptions = {},
 ): Promise<PublishReport> {
-  const api = apiInstance ?? new Api(token);
+  const api = options.api ?? new Api(token);
   let sent = 0;
   let skippedWait = 0;
+  let skippedDuplicate = 0;
 
   for (const item of items) {
+    if (item.suppressedReason) {
+      if (item.suppressedReason === "wait_suppressed") {
+        skippedWait += 1;
+      } else {
+        skippedDuplicate += 1;
+      }
+      continue;
+    }
     if (item.decision.arguments.action === "WAIT" && !notifyWait) {
       skippedWait += 1;
       continue;
     }
     await sendSingleDecision(api, chatId, token, item);
+    await options.onSent?.(item.decision);
     sent += 1;
   }
-  return { sent, skippedWait };
+  return { sent, skippedWait, skippedDuplicate };
 }
 
 async function sendSingleDecision(

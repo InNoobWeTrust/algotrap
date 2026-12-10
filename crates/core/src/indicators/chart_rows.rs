@@ -3,6 +3,7 @@
 use serde_json::{Map, Value, json};
 
 use crate::model::Kline;
+use crate::ta::iching::{enrich_signal, hexagram_meta};
 
 use super::graph::IndicatorRow;
 use super::iching::IchingBarRow;
@@ -56,6 +57,24 @@ pub fn build_chart_rows(
             m.insert("iching_mutual_high".into(), json!(ich.mutual_high));
             m.insert("iching_mutual_low".into(), json!(ich.mutual_low));
             m.insert("iching_mutual_mean".into(), json!(ich.mutual_mean));
+
+            if let Ok(orig) = hexagram_meta(ich.terminal_cast.original.hexagram()) {
+                m.insert("iching_orig_label".into(), json!(orig.short_label()));
+            }
+            if let Some(trans) = ich.terminal_cast.transformed
+                && let Ok(meta) = hexagram_meta(trans.hexagram())
+            {
+                m.insert("iching_trans_label".into(), json!(meta.short_label()));
+            }
+            if let Ok(mutual) = hexagram_meta(ich.terminal_cast.mutual.hexagram()) {
+                m.insert("iching_mutual_label".into(), json!(mutual.short_label()));
+            }
+            m.insert("iching_moving_line".into(), json!(ich.moving_line));
+            if let Ok(reading) = enrich_signal(ich.terminal_cast)
+                && let Some(ti_yong) = reading.ti_yong
+            {
+                m.insert("iching_ti_yong".into(), json!(ti_yong.chart_summary));
+            }
             m
         })
         .collect()

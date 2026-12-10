@@ -13,6 +13,16 @@ pub enum ChartContractError {
     InvalidRecordTime { index: usize },
     #[error("invalid gap bounds at index {index}")]
     InvalidGapBounds { index: usize },
+    #[error("invalid forecast value at index {index}")]
+    InvalidForecastValue { index: usize },
+    #[error(
+        "forecast timestamp at index {index} ({time}) must follow last candle ({last_candle_time})"
+    )]
+    ForecastPrecedesCandles {
+        index: usize,
+        time: i64,
+        last_candle_time: i64,
+    },
     #[error("dataset is empty")]
     EmptyDataset,
     #[error("registry is empty")]

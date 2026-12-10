@@ -29,6 +29,12 @@ export function createDecisionTools(history: DecisionHistory) {
   };
 }
 
+export function createReadOnlyDecisionTools(
+  history: DecisionHistory,
+): ToolDefinition[] {
+  return [buildRecentTool(history, []) as unknown as ToolDefinition];
+}
+
 function buildPublishTool(
   recorded: RecordedDecision[],
   state: { frozen: boolean },
@@ -48,6 +54,7 @@ function buildPublishTool(
       const decision: RecordedDecision = {
         counter: recorded.length + 1,
         recorded_at_utc: new Date().toISOString(),
+        notified: false,
         arguments: args,
       };
       validateRecordedDecision(decision);

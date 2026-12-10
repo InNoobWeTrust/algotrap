@@ -37,7 +37,8 @@ mod tests {
         let signal = plum_blossom_signal(dt).unwrap();
         assert_eq!(signal.original.hexagram(), 33);
         assert_eq!(signal.original.energy(), 1.5);
-        assert_eq!(signal.transformed.unwrap().hexagram(), 1);
+        assert_eq!(signal.transformed.unwrap().hexagram(), 32);
+        assert_eq!(signal.transformed.unwrap().energy(), 0.5);
         assert_eq!(signal.mutual.hexagram(), 0);
         assert_eq!(signal.moving_line, Some(6));
     }

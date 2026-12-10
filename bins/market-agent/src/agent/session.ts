@@ -7,6 +7,7 @@ import {
   DefaultResourceLoader,
   SessionManager,
   SettingsManager,
+  type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { StdioTransport } from "@earendil-works/pi-mcp";
 import {
@@ -14,23 +15,49 @@ import {
   redactSecrets,
   tickerProfilesJson,
 } from "../config.ts";
-import type { RecordedDecision } from "../decisions/contracts.ts";
+import type {
+  DeliveryUpdate,
+  RecordedDecision,
+} from "../decisions/contracts.ts";
 import { createDecisionHistory } from "../decisions/history.ts";
-import { createDecisionTools } from "../decisions/tools.ts";
-import { seedKb } from "../storage/kb.ts";
+import {
+  createDecisionTools,
+  createReadOnlyDecisionTools,
+} from "../decisions/tools.ts";
+import { listKbSummaries, seedKb } from "../storage/kb.ts";
 import { pruneOldTranscripts } from "../storage/retention.ts";
 import { createKbTools } from "../tools/kb.ts";
-import { buildScanPrompt, buildSystemPrompt } from "./prompt.ts";
+import {
+  buildDreamPrompt,
+  buildDreamSystemPrompt,
+  buildScanPrompt,
+  buildSystemPrompt,
+} from "./prompt.ts";
 import { createConfiguredProvider } from "./provider.ts";
 
 export interface SessionRunResult {
   decisions: RecordedDecision[];
+  priorHistory: RecordedDecision[];
   sessionFile: string | undefined;
+  updateDelivery: (updates: readonly DeliveryUpdate[]) => Promise<void>;
 }
 
-const ACTIVE_TOOLS = [
+export interface DreamRunResult {
+  sessionFile: string | undefined;
+  kbSummaries: Array<{ topic: string; chars: number }>;
+}
+
+const SCAN_TOOLS = [
   "codemode",
   "publish_analysis",
+  "recent_decisions",
+  "list_kb",
+  "read_kb",
+  "mcp__market__*",
+];
+
+const DREAM_TOOLS = [
+  "codemode",
   "recent_decisions",
   "list_kb",
   "read_kb",
@@ -51,22 +78,25 @@ const MCP_ENV_ALLOWLIST = [
   "NODE_EXTRA_CA_CERTS",
 ] as const;
 
-export async function runAnalysisSession(
+interface PreparedAgentSession {
+  session: Awaited<ReturnType<typeof createAgentSession>>["session"];
+  sessionFile: string | undefined;
+  closeTransports: () => Promise<void>;
+}
+
+async function openAgentSession(
   config: AppConfig,
-): Promise<SessionRunResult> {
+  systemPrompt: string,
+  customTools: ToolDefinition[],
+  activeTools: string[],
+): Promise<PreparedAgentSession> {
   const dirs = await prepareStateDirs(config);
   await seedKb(config.stateDir);
   await pruneOldTranscripts(dirs.sessionDir, config.retentionDays);
 
-  const history = createDecisionHistory(
-    join(config.stateDir, "history.json"),
-    config.historyMaxEntries,
-  );
-  const decisionTools = createDecisionTools(history);
-  const kbTools = createKbTools(config.stateDir);
   const provider = await createConfiguredProvider(config);
   const { resourceLoader, settingsManager, closeTransports } =
-    await createResources(dirs.workspace, dirs.agentDir, config);
+    await createResources(dirs.workspace, dirs.agentDir, config, systemPrompt);
   const manager = SessionManager.create(dirs.workspace, dirs.sessionDir);
   const { session, modelFallbackMessage, extensionsResult } =
     await createAgentSession({
@@ -76,8 +106,8 @@ export async function runAnalysisSession(
       resourceLoader,
       settingsManager,
       sessionManager: manager,
-      customTools: [...decisionTools.tools, ...kbTools],
-      tools: ACTIVE_TOOLS,
+      customTools,
+      tools: activeTools,
     });
 
   if (modelFallbackMessage || extensionsResult.errors.length > 0) {
@@ -87,57 +117,116 @@ export async function runAnalysisSession(
       `Pi session setup error: ${modelFallbackMessage ?? JSON.stringify(extensionsResult.errors)}`,
     );
   }
-
-  return await executeSession(
+  return {
     session,
-    decisionTools,
-    config,
-    manager.getSessionFile(),
+    sessionFile: manager.getSessionFile(),
     closeTransports,
-  );
+  };
 }
 
-async function executeSession(
-  session: Awaited<ReturnType<typeof createAgentSession>>["session"],
-  decisionTools: ReturnType<typeof createDecisionTools>,
+export async function runAnalysisSession(
   config: AppConfig,
-  sessionFile: string | undefined,
-  closeTransports: () => Promise<void>,
+  timeoutMs?: number,
 ): Promise<SessionRunResult> {
+  const history = createDecisionHistory(
+    join(config.stateDir, "history.json"),
+    config.historyMaxEntries,
+  );
+  const priorHistory = await history.readRecent();
+  const decisionTools = createDecisionTools(history);
+  const kbTools = createKbTools(config.stateDir, { readOnly: true });
+  const prepared = await openAgentSession(
+    config,
+    buildSystemPrompt(),
+    [...decisionTools.tools, ...kbTools],
+    SCAN_TOOLS,
+  );
   const maxTurns = Math.max(16, 32 * config.tickers.length);
+
+  try {
+    await runPromptTurnLoop(
+      prepared.session,
+      buildScanPrompt(config.tickers, config.chartTfs),
+      config,
+      { maxTurns, timeoutMs: timeoutMs ?? config.timeoutMs },
+    );
+    const decisions = await decisionTools.commit();
+    return {
+      decisions,
+      priorHistory,
+      sessionFile: prepared.sessionFile,
+      updateDelivery: history.updateDelivery,
+    };
+  } finally {
+    decisionTools.freeze();
+    await shutdownSession(prepared.session, prepared.closeTransports);
+  }
+}
+
+export async function runConsolidationSession(
+  config: AppConfig,
+  timeoutMs?: number,
+): Promise<DreamRunResult> {
+  const history = createDecisionHistory(
+    join(config.stateDir, "history.json"),
+    config.historyMaxEntries,
+  );
+  const readTools = createReadOnlyDecisionTools(history);
+  const kbTools = createKbTools(config.stateDir, { readOnly: false });
+  const prepared = await openAgentSession(
+    config,
+    buildDreamSystemPrompt(),
+    [...readTools, ...kbTools],
+    DREAM_TOOLS,
+  );
+
+  try {
+    await runPromptTurnLoop(
+      prepared.session,
+      buildDreamPrompt(config.tickers, config.chartTfs),
+      config,
+      { maxTurns: 36, timeoutMs: timeoutMs ?? config.timeoutMs },
+    );
+    const kbSummaries = await listKbSummaries(config.stateDir);
+    return { sessionFile: prepared.sessionFile, kbSummaries };
+  } finally {
+    await shutdownSession(prepared.session, prepared.closeTransports);
+  }
+}
+
+async function runPromptTurnLoop(
+  session: Awaited<ReturnType<typeof createAgentSession>>["session"],
+  promptText: string,
+  config: AppConfig,
+  limits: { maxTurns: number; timeoutMs: number },
+): Promise<void> {
   let turns = 0;
   let abortReason: string | undefined;
 
   const unsubscribe = session.subscribe((event) => {
     if (event.type === "turn_end") {
       turns += 1;
-      if (turns >= maxTurns && !abortReason) {
-        abortReason = `Turn budget exceeded (${maxTurns})`;
+      if (turns >= limits.maxTurns && !abortReason) {
+        abortReason = `Turn budget exceeded (${limits.maxTurns})`;
         void session.abort();
       }
     }
   });
   const timer = setTimeout(() => {
     if (!abortReason) {
-      abortReason = `Analysis timed out after ${config.timeoutMs}ms`;
+      abortReason = `Analysis timed out after ${limits.timeoutMs}ms`;
       void session.abort();
     }
-  }, config.timeoutMs);
+  }, limits.timeoutMs);
 
   try {
     await session.bindExtensions({});
-    await session.prompt(buildScanPrompt(config.tickers, config.chartTfs), {
-      expandPromptTemplates: false,
-    });
+    await session.prompt(promptText, { expandPromptTemplates: false });
     await session.waitForIdle();
     verifySessionOutcome(session, abortReason, config);
-    const decisions = await decisionTools.commit();
-    return { decisions, sessionFile };
   } finally {
-    decisionTools.freeze();
     clearTimeout(timer);
     unsubscribe();
-    await shutdownSession(session, closeTransports);
   }
 }
 
@@ -214,6 +303,7 @@ async function createResources(
   cwd: string,
   agentDir: string,
   config: AppConfig,
+  systemPrompt: string,
 ) {
   const settingsManager = SettingsManager.inMemory(
     { defaultTools: [] },
@@ -263,7 +353,7 @@ async function createResources(
     ],
     systemPrompt: "",
     appendSystemPrompt: [],
-    systemPromptOverride: () => buildSystemPrompt(),
+    systemPromptOverride: () => systemPrompt,
     appendSystemPromptOverride: () => [],
     agentsFilesOverride: () => ({ agentsFiles: [] }),
   });

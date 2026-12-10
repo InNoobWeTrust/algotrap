@@ -12,12 +12,14 @@ export const KB_TOPICS = [
   "risk-conditions",
   "cross-ticker-signals",
   "timeframe-biases",
+  "iching-cycles",
   "lessons-learned",
 ] as const;
 
 export type KbTopic = (typeof KB_TOPICS)[number];
 
 const MAX_WRITE_CHARS = 4_000;
+const MAX_REPLACE_CHARS = 12_000;
 const MAX_FILE_CHARS = 50_000;
 
 function isValidKbTopic(topic: string): topic is KbTopic {
@@ -89,9 +91,10 @@ export async function writeKbTopic(
       `Unknown KB topic '${topic}'. Allowed: ${KB_TOPICS.join(", ")}`,
     );
   }
-  if (content.length > MAX_WRITE_CHARS) {
+  const limit = mode === "replace" ? MAX_REPLACE_CHARS : MAX_WRITE_CHARS;
+  if (content.length > limit) {
     throw new Error(
-      `Content exceeds ${MAX_WRITE_CHARS} character limit (${content.length})`,
+      `Content exceeds ${limit} character limit (${content.length})`,
     );
   }
   if (content.includes("../") || content.includes("..\\")) {

@@ -11,7 +11,7 @@ import {
 } from "./kb.ts";
 import { pruneOldTranscripts } from "./retention.ts";
 
-test("seeds 10 topics, supports append/replace, and blocks invalid topics or traversal", async () => {
+test("seeds 11 topics, supports append/replace, and blocks invalid topics or traversal", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ma-kb-"));
   try {
     await seedKb(dir);
@@ -44,6 +44,15 @@ test("seeds 10 topics, supports append/replace, and blocks invalid topics or tra
     await expect(
       writeKbTopic(dir, "lessons-learned", "read ../secret"),
     ).rejects.toThrow("path traversal");
+
+    await writeKbTopic(dir, "lessons-learned", "x".repeat(8_000), "replace");
+    expect((await readKbTopic(dir, "lessons-learned")).length).toBe(8_000);
+    await expect(
+      writeKbTopic(dir, "lessons-learned", "x".repeat(12_001), "replace"),
+    ).rejects.toThrow("12000 character limit");
+    await expect(
+      writeKbTopic(dir, "lessons-learned", "x".repeat(4_001), "append"),
+    ).rejects.toThrow("4000 character limit");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

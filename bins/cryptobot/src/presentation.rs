@@ -2,11 +2,11 @@
 
 use algotrap_core::CoreError;
 use algotrap_core::indicators::{
-    GapZoneConfig, IndicatorPeriods, RiskProfile, build_chart_rows, compute_iching_trajectory,
-    compute_indicators, extract_recent_gap_zones,
+    GapZoneConfig, IndicatorPeriods, RiskProfile, build_chart_rows, compute_iching_forecast,
+    compute_iching_trajectory, compute_indicators, extract_recent_gap_zones,
 };
 use algotrap_core::model::{Kline, Timeframe, ValidatedTicker};
-use chartlib::{DatasetKey, InteractiveDataset};
+use chartlib::{DatasetKey, InteractiveDataset, forecast_records_from_bars};
 
 pub(crate) fn build_dataset(
     klines: &[Kline],
@@ -28,7 +28,13 @@ pub(crate) fn build_dataset(
 
     let indicators = compute_indicators(klines, None, &periods, &gaps, Some(risk), true)?;
     let iching = compute_iching_trajectory(klines, timeframe)?;
-    let decision_time_ms = klines.last().map_or(i64::MAX, |k| k.time);
+    let last_open_ms = klines
+        .last()
+        .ok_or_else(|| CoreError::Validation("no candles available".into()))?
+        .time;
+    let forecast_bars = compute_iching_forecast(last_open_ms, timeframe, None)?;
+    let forecast = forecast_records_from_bars(&forecast_bars)?;
+    let decision_time_ms = last_open_ms;
     let gap_zones = extract_recent_gap_zones(klines, &indicators, decision_time_ms, gaps.max_zones);
     let records = build_chart_rows(klines, &indicators, &iching);
 
@@ -37,5 +43,6 @@ pub(crate) fn build_dataset(
         display_symbol: display_symbol.to_owned(),
         records,
         gap_zones,
+        forecast: Some(forecast),
     })
 }

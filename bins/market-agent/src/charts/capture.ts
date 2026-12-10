@@ -23,6 +23,7 @@ export interface TimeframeSnapshot {
   atr_percent?: number | null;
   rssi?: number | null;
   structure_power?: number | null;
+  iching_summary?: string | null;
 }
 
 export interface RenderChartBundle {

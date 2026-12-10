@@ -71,27 +71,65 @@ const waitPlan = Type.Object(
   closed,
 );
 
+const publishBaseFields = {
+  symbol: Type.String({ pattern: "\\S", maxLength: 64 }),
+  market_type: Type.Enum(["spot", "margin", "futures", "unknown"], {
+    type: "string",
+  }),
+  action: Type.Enum([...directionalAction.enum, "WAIT"], { type: "string" }),
+  confidence: Type.Number({ minimum: 0, maximum: 100 }),
+  summary: Type.String({
+    pattern: "\\S",
+    description:
+      "2-3 short, well-spaced paragraphs separated by a blank line (\\n\\n). Keep each sentence focused and avoid packing multiple raw numbers into one sentence.",
+  }),
+  current_price: Type.Optional(Type.Number()),
+  display_timeframes: Type.Optional(
+    Type.Array(canonicalTimeframe, {
+      minItems: 1,
+      maxItems: 4,
+      description:
+        "Ordered timeframes (1-4) to render as chart images and Market Snapshot cards. Include every timeframe compared in your analysis (e.g. ['4h', '1d']).",
+    }),
+  ),
+  trade_plans: Type.Array(Type.Union([directionalPlan, waitPlan]), {
+    minItems: 1,
+  }),
+};
+
+const ichingReasoningSchema = Type.String({
+  pattern: "\\S",
+  description:
+    "1-2 short plain-language paragraphs explaining what the active I-Ching hexagrams (Original, Mutual, Transformed), Ti/Yong element dynamics, and upcoming horizon transitions imply about crowd psychology, and how this cycle read actively shaped your decision, timing, or confidence.",
+});
+
+const shouldNotifySchema = Type.Boolean({
+  description:
+    "Set true ONLY for a genuinely new actionable signal, direction flip, or material thesis/level revision not already notified in recent_decisions. Set false if this repeats an already-notified call with nothing materially new.",
+});
+
+const notifyReasonSchema = Type.String({
+  pattern: "\\S",
+  description:
+    "Brief 1-sentence reason why this call should be posted to Telegram or suppressed as a duplicate/unchanged thesis.",
+});
+
 export const publishParameters = Type.Object(
   {
-    symbol: Type.String({ pattern: "\\S", maxLength: 64 }),
-    market_type: Type.Enum(["spot", "margin", "futures", "unknown"], {
-      type: "string",
-    }),
-    action: Type.Enum([...directionalAction.enum, "WAIT"], { type: "string" }),
-    confidence: Type.Number({ minimum: 0, maximum: 100 }),
-    summary: nonblank,
-    current_price: Type.Optional(Type.Number()),
-    display_timeframes: Type.Optional(
-      Type.Array(canonicalTimeframe, {
-        minItems: 1,
-        maxItems: 4,
-        description:
-          "Ordered timeframes (1-4) to render as chart images and Market Snapshot table rows. Include every timeframe compared in your analysis (e.g. ['4h', '1d']).",
-      }),
-    ),
-    trade_plans: Type.Array(Type.Union([directionalPlan, waitPlan]), {
-      minItems: 1,
-    }),
+    ...publishBaseFields,
+    iching_reasoning: ichingReasoningSchema,
+    should_notify: shouldNotifySchema,
+    notify_reason: notifyReasonSchema,
+  },
+  closed,
+);
+
+const recordedArguments = Type.Object(
+  {
+    ...publishBaseFields,
+    iching_reasoning: Type.Optional(nonblank),
+    should_notify: Type.Optional(Type.Boolean()),
+    notify_reason: Type.Optional(nonblank),
   },
   closed,
 );
@@ -100,7 +138,9 @@ const recordedDecision = Type.Object(
   {
     counter: Type.Integer({ minimum: 1 }),
     recorded_at_utc: nonblank,
-    arguments: publishParameters,
+    notified: Type.Optional(Type.Boolean()),
+    suppression_reason: Type.Optional(nonblank),
+    arguments: recordedArguments,
   },
   closed,
 );
@@ -108,9 +148,17 @@ const recordedDecision = Type.Object(
 export type PublishArguments = Static<typeof publishParameters>;
 export type RecordedDecision = Static<typeof recordedDecision>;
 
+export interface DeliveryUpdate {
+  counter: number;
+  recorded_at_utc: string;
+  notified: boolean;
+  suppression_reason?: string;
+}
+
 export interface DecisionHistory {
   readRecent(): Promise<RecordedDecision[]>;
   recordBatch(decisions: readonly RecordedDecision[]): Promise<void>;
+  updateDelivery(updates: readonly DeliveryUpdate[]): Promise<void>;
 }
 
 export function validatePublishArguments(value: unknown): PublishArguments {
@@ -130,7 +178,9 @@ export function validateRecordedDecision(
   validatePlanIntegrity(value.arguments);
 }
 
-function validatePlanIntegrity(args: PublishArguments): void {
+function validatePlanIntegrity(
+  args: Pick<PublishArguments, "current_price" | "market_type" | "trade_plans">,
+): void {
   if (
     args.current_price !== undefined &&
     !Number.isFinite(args.current_price)

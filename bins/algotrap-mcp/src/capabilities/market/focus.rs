@@ -49,6 +49,27 @@ pub struct ResolvedFocus {
 }
 
 impl CandleFocus {
+    /// Constructs a `CandleFocus` from validated/parsed parts (for tool wrappers extending candle mode).
+    pub fn from_parts(
+        symbol: String,
+        timeframes: Option<Vec<Timeframe>>,
+        limit: u32,
+        last_rows: usize,
+        skip_rows: usize,
+        include_forming: bool,
+        parent: Option<ParentRef>,
+    ) -> Self {
+        Self {
+            symbol,
+            timeframes,
+            limit,
+            last_rows,
+            skip_rows,
+            include_forming,
+            parent,
+        }
+    }
+
     pub fn resolve(self, profiles: &TickerProfiles) -> Result<ResolvedFocus, String> {
         // Keep the provider symbol byte-for-byte, as for the raw candle tool.
         if self.symbol.trim().is_empty() {
